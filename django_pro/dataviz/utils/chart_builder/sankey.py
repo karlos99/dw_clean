@@ -391,10 +391,61 @@ def _college_items(value, cfg) -> list[tuple[str, float]]:
         except (TypeError, ValueError):
             seq_num = float(idx)
         out.append((name, seq_num))
-    # Preserve the JSON array order. The stored college_sequence is
-    # inconsistent across exports (some 0-based, some 1-based), while the array
-    # order is the actual trajectory.
     return out
+
+
+def _truncate_path_at_blank_colleges(
+    stage_values: list[str],
+    college_start: int,
+    blank_label: str,
+    *,
+    enabled: bool,
+) -> list[str]:
+    """Trim trailing ``(Not reported)`` college slots; keep the last real college."""
+    if not enabled or not blank_label or college_start >= len(stage_values):
+        return stage_values
+    blank = str(blank_label)
+    end = len(stage_values)
+    while end > college_start:
+        value = str(stage_values[end - 1] or '').strip()
+        if value in ('', blank):
+            end -= 1
+            continue
+        break
+    return stage_values[:end]
+
+
+def _college_stage_values(
+    college_items: list[tuple[str, float]],
+    college_keys: list[str],
+    blank_label: str,
+) -> list[str]:
+    """Place college names into fixed stage slots using ``college_sequence`` when present."""
+    n = len(college_keys)
+    if n == 0:
+        return []
+    blank = str(blank_label or '')
+    slots = [blank] * n
+    use_seq_index = bool(college_items) and (
+        any(int(seq) == 0 for _name, seq in college_items)
+        or any(int(seq) != i for i, (_name, seq) in enumerate(college_items))
+    )
+    for i, (name, seq) in enumerate(college_items):
+        if not name:
+            continue
+        try:
+            idx = int(seq) if use_seq_index else i
+        except (TypeError, ValueError):
+            idx = i
+        idx = max(0, min(n - 1, idx))
+        if slots[idx] in (blank, ''):
+            slots[idx] = name
+            continue
+        for j in range(n):
+            if slots[j] in (blank, ''):
+                slots[j] = name
+                break
+    return slots
 
 
 # ── Row filtering ────────────────────────────────────────────────────────────
@@ -579,6 +630,7 @@ def _extract_paths(df: pl.DataFrame, cfg: dict):
     stage_cols = [c for c in stage_cols if c]
     blank_label = cfg.get('sk_blank_label')
     blank_label = '(Not reported)' if blank_label is None else str(blank_label)
+    stop_blank_colleges = _as_bool(cfg.get('sk_stop_at_blank_colleges'), False)
 
     def _clean(seq):
         """Trim at the first blank unless a blank label is configured."""
@@ -661,8 +713,15 @@ def _extract_paths(df: pl.DataFrame, cfg: dict):
                 if not college_items:
                     top_college = _as_scalar(parsed.get('college'))
                     if top_college:
-                        college_items = [(top_college, 0)]
-                colleges = [name for name, _seq in college_items]
+                        seq = parsed.get('college_sequence', 0)
+                        try:
+                            seq_num = int(seq)
+                        except (TypeError, ValueError):
+                            seq_num = 0
+                        college_items = [(top_college, seq_num)]
+                colleges = _college_stage_values(
+                    college_items, college_keys, blank_label,
+                )
             elif isinstance(parsed, dict) and '__delimited__' in parsed:
                 colleges = _split_delimited(str(parsed['__delimited__']), cfg)
             elif isinstance(parsed, list):
@@ -672,18 +731,26 @@ def _extract_paths(df: pl.DataFrame, cfg: dict):
                         colleges.append(_as_scalar(name) or _as_scalar(item))
                     else:
                         colleges.append(_as_scalar(item))
-            colleges = _clean(colleges)
+                colleges = _clean(colleges)
 
             stage_values = _repair_grade8_high_schools(
                 list(scalar_values), scalar_keys, cfg, blank_label
             )
             if collapse_colleges:
-                if colleges:
-                    stage_values.append(colleges[-1])
+                filled = [c for c in colleges if c and c != blank_label]
+                if filled:
+                    stage_values.append(filled[-1])
             else:
-                stage_values.extend(colleges[:len(college_keys)])
+                stage_values.extend(colleges)
             if len(stage_values) > len(all_keys):
                 stage_values = stage_values[:len(all_keys)]
+            if college_keys:
+                stage_values = _truncate_path_at_blank_colleges(
+                    stage_values,
+                    len(scalar_keys),
+                    blank_label,
+                    enabled=stop_blank_colleges,
+                )
             if (
                 blank_label
                 and stage_values
@@ -822,11 +889,17 @@ def _extract_paths(df: pl.DataFrame, cfg: dict):
             if not college_items:
                 top_college = _as_scalar(parsed.get('college'))
                 if top_college:
-                    college_items = [(top_college, 0)]
-            colleges = [name for name, _seq in college_items]
+                    seq = parsed.get('college_sequence', 0)
+                    try:
+                        seq_num = int(seq)
+                    except (TypeError, ValueError):
+                        seq_num = 0
+                    college_items = [(top_college, seq_num)]
+            colleges = _college_stage_values(
+                college_items, college_keys, blank_label,
+            )
             values = _clean(values)
             values = _repair_grade8_high_schools(values, scalar_keys, cfg, blank_label)
-            colleges = _clean(colleges)
         elif mode == 'delimited':
             values = _clean(_split_delimited(str(parsed.get('__delimited__', '')), cfg))
         elif isinstance(parsed, list):
@@ -854,6 +927,13 @@ def _extract_paths(df: pl.DataFrame, cfg: dict):
                 stage_values.extend(colleges[: len(college_keys)])
         if len(stage_values) > len(keys):
             stage_values = stage_values[:len(keys)]
+        if college_keys:
+            stage_values = _truncate_path_at_blank_colleges(
+                stage_values,
+                len(scalar_keys),
+                blank_label,
+                enabled=stop_blank_colleges,
+            )
         # A row whose every stage is the blank sentinel carries no pathway
         # information; counting it would create a large synthetic flow.
         if blank_label and stage_values and all(v == blank_label for v in stage_values):

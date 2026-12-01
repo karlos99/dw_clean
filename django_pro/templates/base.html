@@ -156,6 +156,22 @@
         </div>
     </footer>
 
+    {% if user.is_authenticated %}
+    {% include "partials/idle_logout_modal.html" %}
+    <script>
+        window.IDLE_LOGOUT_CONFIG = {
+            enabled: true,
+            timeoutMs: {{ idle_session_timeout_seconds|default:300 }} * 1000,
+            warnMs: {{ idle_session_warning_seconds|default:30 }} * 1000,
+            touchUrl: "{% url 'users:session_touch' %}",
+            logoutUrl: "{% url 'account_logout' %}",
+            homeUrl: "{% url 'landing:index' %}",
+            csrfToken: "{{ csrf_token }}",
+        };
+    </script>
+    <script src="{% static 'js/idle_logout.js' %}"></script>
+    {% endif %}
+
     {% block extra_scripts %}{% endblock %}
 </body>
 

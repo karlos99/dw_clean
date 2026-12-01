@@ -92,6 +92,7 @@ MENU_ORDER = 57
 # with ``student_pathways.``.
 PATHWAY_COLUMNS = [
     'school_and_college_history',
+    'started_college_in_hs',
     'first_post_hs_college_name',
     'first_post_hs_college_type',
     'first_post_hs_college_control',
@@ -109,6 +110,7 @@ PATHWAY_COLUMNS = [
 COLLEGES_COLUMNS = [
     'college',
     'college_sequence',
+    'enrollment_phase',
     'grade_5_school',
     'grade_8_school',
     'high_school_name',
@@ -117,15 +119,17 @@ COLLEGES_COLUMNS = [
 ]
 
 PAGE_DESCRIPTION = (
-    'The top chart summarizes each high school\'s graduates → first college '
-    'enrollment → completion outcome. Below it, one chart follows CTE '
-    'participants through their highest pathway level (Intro, Concentrator, '
-    'Capstone, Completer), and a separate chart follows students who took an '
-    'AVID course in high school. The detailed Sankey then shows the full '
-    'elementary → grade 8 → high school → college pathway. Filter by '
-    'elementary, grade 8, high school, and cohort year at the top. Click any '
-    'college node to trace its upstream schools; click an Other node to expand '
-    'its grouped colleges in the chart.'
+    'The top chart summarizes each high school\'s graduates → first '
+    'post-HS enrollment → college path (including 2-year → 4-year transfers) '
+    '→ highest credential. Below it, one chart '
+    'follows CTE participants through their highest pathway level (Intro, '
+    'Concentrator, Capstone, Completer; CTE detail is limited to recent years), '
+    'and a separate chart follows students who took an AVID course in high '
+    'school (schedule data from recent years). The detailed Sankey shows '
+    'elementary → grade 8 → high school → concurrent college (while in HS) → '
+    'post-HS colleges. Filter by elementary, grade 8, high school, and cohort '
+    'year at the top. Click any college node to trace its upstream schools; '
+    'click an Other node to expand its grouped colleges in the chart.'
 )
 
 PAGE_FILTERS = [
@@ -342,7 +346,8 @@ def chart_specs():
             'config': dict(ALL_COLLEGES_CONFIG),
             'column_defs': {
                 'college': 'College',
-                'college_sequence': 'College #',
+                'college_sequence': 'Sequence (0 = concurrent in HS)',
+                'enrollment_phase': 'Enrollment period',
                 'students': 'Students',
             },
             'drill_through_columns': COLLEGES_COLUMNS,

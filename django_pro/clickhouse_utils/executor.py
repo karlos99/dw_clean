@@ -84,6 +84,8 @@ _PG_ONLY_TABLE_MARKERS = (
     'official_data_db',
     'dash_indi_',
     'enroll_history',
+    # External NSC pathway extract (College Pathway page); not in ClickHouse.
+    'student_pathways',
 )
 
 

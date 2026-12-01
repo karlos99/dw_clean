@@ -176,6 +176,7 @@ class PostgresOnlyTableRoutingTests(SimpleTestCase):
         )
         self.assertTrue(_sql_requires_postgres(preview))
         self.assertIn('official_data_db', _non_ch_dataset_tables())
+        self.assertTrue(_sql_requires_postgres('SELECT cohort FROM student_pathways'))
 
 
 class SQLTranslatorTests(SimpleTestCase):

@@ -20,6 +20,7 @@ from dataviz.models import (
 
 PATHWAY_COLUMNS = [
     'student_pathways.school_and_college_history',
+    'student_pathways.started_college_in_hs',
     'student_pathways.first_post_hs_college_name',
     'student_pathways.first_post_hs_college_type',
     'student_pathways.first_post_hs_college_control',
@@ -41,28 +42,49 @@ ALL_COLLEGES_DATASET_NAME = 'Student Pathway Colleges'
 ALL_COLLEGES_CHART_NAME = 'All Colleges — Student Pathway'
 
 ALL_COLLEGES_SQL = """
+WITH colleges_expanded AS (
+    SELECT
+        sp.*,
+        elem.value AS college_obj,
+        elem.ord AS college_ord
+    FROM student_pathways sp
+    CROSS JOIN LATERAL jsonb_array_elements(
+        COALESCE(
+            CASE
+                WHEN sp.school_and_college_history IS NULL
+                     OR BTRIM(sp.school_and_college_history) = '' THEN '[]'::jsonb
+                WHEN LEFT(BTRIM(sp.school_and_college_history), 1) = '{'
+                    THEN BTRIM(sp.school_and_college_history)::jsonb->'colleges'
+                ELSE '[]'::jsonb
+            END,
+            '[]'::jsonb
+        )
+    ) WITH ORDINALITY AS elem(value, ord)
+)
 SELECT
-    COALESCE(NULLIF(BTRIM(elem.value->>'college'), ''), '(Not reported)') AS college,
-    elem.ord AS college_sequence,
-    sp.grade_5_school,
-    sp.grade_8_school,
-    sp.high_school_name,
-    sp.cohort,
+    COALESCE(NULLIF(BTRIM(college_obj->>'college'), ''), '(Not reported)') AS college,
+    CASE
+        WHEN NULLIF(BTRIM(college_obj->>'college_sequence'), '') ~ '^-?[0-9]+$'
+            THEN NULLIF(BTRIM(college_obj->>'college_sequence'), '')::int
+        ELSE college_ord
+    END AS college_sequence,
+    CASE
+        WHEN NULLIF(BTRIM(college_obj->>'college_sequence'), '') ~ '^-?[0-9]+$'
+            AND NULLIF(BTRIM(college_obj->>'college_sequence'), '')::int = 0
+            THEN 'Concurrent (HS)'
+        WHEN upper(btrim(coalesce(started_college_in_hs, ''))) = 'Y'
+             AND college_ord = 1
+             AND NOT (college_obj ? 'college_sequence')
+            THEN 'Concurrent (HS)'
+        ELSE 'Post-HS'
+    END AS enrollment_phase,
+    grade_5_school,
+    grade_8_school,
+    high_school_name,
+    cohort,
     COUNT(*) AS students
-FROM student_pathways sp
-CROSS JOIN LATERAL jsonb_array_elements(
-    COALESCE(
-        CASE
-            WHEN sp.school_and_college_history IS NULL
-                 OR BTRIM(sp.school_and_college_history) = '' THEN '[]'::jsonb
-            WHEN LEFT(BTRIM(sp.school_and_college_history), 1) = '{'
-                THEN BTRIM(sp.school_and_college_history)::jsonb->'colleges'
-            ELSE '[]'::jsonb
-        END,
-        '[]'::jsonb
-    )
-) WITH ORDINALITY AS elem(value, ord)
-GROUP BY 1, 2, 3, 4, 5, 6
+FROM colleges_expanded
+GROUP BY 1, 2, 3, 4, 5, 6, 7
 ORDER BY students DESC, college
 """
 
@@ -86,13 +108,65 @@ OUTCOMES_CHART_NAME = 'High School to College Outcomes'
 OUTCOMES_COLUMNS = [
     'hs_stage',
     'first_stage',
+    'transfer_stage',
     'outcome_stage',
     'grade_5_school',
     'grade_8_school',
     'high_school_name',
     'cohort',
 ]
-OUTCOMES_SQL = """
+
+# ``latest_degree_title`` uses IPEDS level codes (A/B/C/…); ``highest_degree_level`` is
+# often blank or the generic "Degree Earned".
+_OUTCOME_STAGE_EXPR = """
+    CASE
+        WHEN upper(btrim(coalesce({p}enrolled_post_hs, ''))) <> 'Y' THEN ''
+        WHEN upper(btrim(coalesce({p}latest_degree_title, ''))) = 'B'
+            THEN 'Bachelor''s Degree'
+        WHEN upper(btrim(coalesce({p}latest_degree_title, ''))) = 'A'
+            THEN 'Associate Degree'
+        WHEN upper(btrim(coalesce({p}latest_degree_title, ''))) = 'C'
+            THEN 'Certificate'
+        WHEN upper(btrim(coalesce({p}latest_degree_title, ''))) = 'M'
+            THEN 'Master''s Degree'
+        WHEN upper(btrim(coalesce({p}latest_degree_title, ''))) IN ('O', 'T')
+            THEN 'Other Credential'
+        WHEN upper(btrim(coalesce({p}graduated_flag, ''))) = 'Y'
+             OR upper(btrim(coalesce({p}highest_degree_level, ''))) = 'DEGREE EARNED'
+            THEN 'Degree Earned (type not coded)'
+        WHEN position('bachelor' IN lower(btrim(coalesce({p}highest_degree_level, '')))) > 0
+            THEN 'Bachelor''s Degree'
+        WHEN position('associate' IN lower(btrim(coalesce({p}highest_degree_level, '')))) > 0
+            THEN 'Associate Degree'
+        WHEN position('certificate' IN lower(btrim(coalesce({p}highest_degree_level, '')))) > 0
+            THEN 'Certificate'
+        ELSE 'Attended, Not Completed'
+    END"""
+
+_TRANSFER_STAGE_EXPR = """
+    CASE
+        WHEN upper(btrim(coalesce({p}enrolled_post_hs, ''))) <> 'Y' THEN ''
+        WHEN btrim(coalesce({p}transfer_pathway, '')) = '2-Year to 4-Year'
+            THEN '2-Year → 4-Year'
+        WHEN btrim(coalesce({p}transfer_pathway, '')) = '4-Year to 2-Year'
+            THEN '4-Year → 2-Year'
+        WHEN btrim(coalesce({p}transfer_pathway, '')) = '2-Year to 2-Year'
+            THEN 'Stayed at 2-Year'
+        WHEN btrim(coalesce({p}transfer_pathway, '')) = '4-Year to 4-Year'
+            THEN 'Stayed at 4-Year'
+        WHEN btrim(coalesce({p}transfer_pathway, '')) = 'Dual Enrollment Only (No Post-HS)'
+            THEN 'Concurrent only (no post-HS)'
+        WHEN btrim(coalesce({p}transfer_pathway, '')) = 'No Transfer'
+            THEN 'No transfer'
+        WHEN btrim(coalesce({p}transfer_pathway, '')) IN ('No Record Found', '')
+            THEN 'Transfer unknown'
+        ELSE COALESCE(NULLIF(BTRIM({p}transfer_pathway), ''), 'Transfer unknown')
+    END"""
+
+_OUTCOME_STAGE_SQL = _OUTCOME_STAGE_EXPR.format(p='')
+_TRANSFER_STAGE_SQL = _TRANSFER_STAGE_EXPR.format(p='')
+
+OUTCOMES_SQL = f"""
 SELECT
     COALESCE(NULLIF(BTRIM(high_school_name), ''), 'Unknown High School') AS hs_stage,
     CASE
@@ -106,16 +180,8 @@ SELECT
             END
         ELSE 'Never Enrolled'
     END AS first_stage,
-    CASE
-        WHEN upper(btrim(coalesce(enrolled_post_hs, ''))) <> 'Y' THEN ''
-        WHEN position('bachelor' IN lower(btrim(coalesce(highest_degree_level, '')))) > 0
-            THEN 'Bachelor''s Degree'
-        WHEN position('associate' IN lower(btrim(coalesce(highest_degree_level, '')))) > 0
-            THEN 'Associate Degree'
-        WHEN position('certificate' IN lower(btrim(coalesce(highest_degree_level, '')))) > 0
-            THEN 'Certificate'
-        ELSE 'Attended, Not Completed'
-    END AS outcome_stage,
+    {_TRANSFER_STAGE_SQL} AS transfer_stage,
+    {_OUTCOME_STAGE_SQL} AS outcome_stage,
     grade_5_school,
     grade_8_school,
     high_school_name,
@@ -127,11 +193,12 @@ OUTCOMES_CONFIG = {
     'chart_type': 'sankey',
     'x_col': '',
     'sk_path_col': '',
-    'sk_stage_cols': ['hs_stage', 'first_stage', 'outcome_stage'],
+    'sk_stage_cols': ['hs_stage', 'first_stage', 'transfer_stage', 'outcome_stage'],
     'sk_stage_labels': {
         'hs_stage': 'High Schools',
-        'first_stage': 'First Enrollment',
-        'outcome_stage': 'Completion Outcome',
+        'first_stage': 'First Post-HS Enrollment',
+        'transfer_stage': 'College Path',
+        'outcome_stage': 'Highest Credential',
     },
     'sk_exclude_hs_from_grade8': False,
     'sk_blank_label': '',
@@ -160,7 +227,11 @@ OUTCOMES_CONFIG = {
     'label_font_size': 11,
     'container_height': 900,
     'chart_title': 'High School to College Outcomes',
-    'chart_subtitle': 'Each high school → first enrollment → completion outcome.',
+    'chart_subtitle': (
+        'High school → first post-HS college → transfer pattern (e.g. 2-year to '
+        '4-year) → highest credential from NSC degree codes. Concurrent HS '
+        'enrollment is excluded from First Post-HS Enrollment.'
+    ),
     'show_title': True,
     'show_subtitle': True,
     'show_tooltip': True,
@@ -172,6 +243,7 @@ AVID_OUTCOMES_CHART_NAME = 'AVID Student Outcomes'
 AVID_OUTCOMES_COLUMNS = [
     'hs_stage',
     'first_stage',
+    'transfer_stage',
     'outcome_stage',
     'grade_5_school',
     'grade_8_school',
@@ -179,10 +251,13 @@ AVID_OUTCOMES_COLUMNS = [
     'cohort',
 ]
 
+_SP_OUTCOME_STAGE_SQL = _OUTCOME_STAGE_EXPR.format(p='sp.')
+_SP_TRANSFER_STAGE_SQL = _TRANSFER_STAGE_EXPR.format(p='sp.')
+
 # AVID is a high-school course in schedule_table_alt.  Keep every student with
 # at least one AVID course in their high-school schedule (tutor sections do not
 # count as the AVID class), then join to student_pathways for outcomes.
-AVID_OUTCOMES_SQL = """
+AVID_OUTCOMES_SQL = f"""
 WITH avid_students AS (
     SELECT DISTINCT ssid
     FROM schedule_table_alt
@@ -204,16 +279,8 @@ SELECT
             END
         ELSE 'Never Enrolled'
     END AS first_stage,
-    CASE
-        WHEN upper(btrim(coalesce(sp.enrolled_post_hs, ''))) <> 'Y' THEN ''
-        WHEN position('bachelor' IN lower(btrim(coalesce(sp.highest_degree_level, '')))) > 0
-            THEN 'Bachelor''s Degree'
-        WHEN position('associate' IN lower(btrim(coalesce(sp.highest_degree_level, '')))) > 0
-            THEN 'Associate Degree'
-        WHEN position('certificate' IN lower(btrim(coalesce(sp.highest_degree_level, '')))) > 0
-            THEN 'Certificate'
-        ELSE 'Attended, Not Completed'
-    END AS outcome_stage,
+    {_SP_TRANSFER_STAGE_SQL} AS transfer_stage,
+    {_SP_OUTCOME_STAGE_SQL} AS outcome_stage,
     sp.grade_5_school,
     sp.grade_8_school,
     sp.high_school_name,
@@ -226,11 +293,12 @@ AVID_OUTCOMES_CONFIG = {
     'chart_type': 'sankey',
     'x_col': '',
     'sk_path_col': '',
-    'sk_stage_cols': ['hs_stage', 'first_stage', 'outcome_stage'],
+    'sk_stage_cols': ['hs_stage', 'first_stage', 'transfer_stage', 'outcome_stage'],
     'sk_stage_labels': {
         'hs_stage': 'High Schools',
-        'first_stage': 'First Enrollment',
-        'outcome_stage': 'Completion Outcome',
+        'first_stage': 'First Post-HS Enrollment',
+        'transfer_stage': 'College Path',
+        'outcome_stage': 'Highest Credential',
     },
     'sk_exclude_hs_from_grade8': False,
     'sk_blank_label': '',
@@ -275,6 +343,7 @@ CTE_LEVEL_OUTCOMES_COLUMNS = [
     'hs_stage',
     'cte_level_stage',
     'first_stage',
+    'transfer_stage',
     'outcome_stage',
     'grade_5_school',
     'grade_8_school',
@@ -287,7 +356,7 @@ CTE_LEVEL_OUTCOMES_COLUMNS = [
 # then introductory participation.  CTE details are PostgreSQL-only, so this
 # dataset intentionally joins there and keeps only tracked student_pathways
 # students (the 2024-25 cohort has the CTE records).
-CTE_LEVEL_OUTCOMES_SQL = """
+CTE_LEVEL_OUTCOMES_SQL = f"""
 WITH cte_levels AS (
     SELECT
         state_student_id,
@@ -322,16 +391,8 @@ SELECT
             END
         ELSE 'Never Enrolled'
     END AS first_stage,
-    CASE
-        WHEN upper(btrim(coalesce(sp.enrolled_post_hs, ''))) <> 'Y' THEN ''
-        WHEN position('bachelor' IN lower(btrim(coalesce(sp.highest_degree_level, '')))) > 0
-            THEN 'Bachelor''s Degree'
-        WHEN position('associate' IN lower(btrim(coalesce(sp.highest_degree_level, '')))) > 0
-            THEN 'Associate Degree'
-        WHEN position('certificate' IN lower(btrim(coalesce(sp.highest_degree_level, '')))) > 0
-            THEN 'Certificate'
-        ELSE 'Attended, Not Completed'
-    END AS outcome_stage,
+    {_SP_TRANSFER_STAGE_SQL} AS transfer_stage,
+    {_SP_OUTCOME_STAGE_SQL} AS outcome_stage,
     sp.grade_5_school,
     sp.grade_8_school,
     sp.high_school_name,
@@ -348,13 +409,15 @@ CTE_LEVEL_OUTCOMES_CONFIG = {
         'hs_stage',
         'cte_level_stage',
         'first_stage',
+        'transfer_stage',
         'outcome_stage',
     ],
     'sk_stage_labels': {
         'hs_stage': 'High Schools',
         'cte_level_stage': 'Highest CTE Level',
-        'first_stage': 'First Enrollment',
-        'outcome_stage': 'Completion Outcome',
+        'first_stage': 'First Post-HS Enrollment',
+        'transfer_stage': 'College Path',
+        'outcome_stage': 'Highest Credential',
     },
     'sk_exclude_hs_from_grade8': False,
     'sk_blank_label': '',
@@ -390,8 +453,8 @@ CTE_LEVEL_OUTCOMES_CONFIG = {
     'container_height': 900,
     'chart_title': 'CTE Pathway Level Outcomes',
     'chart_subtitle': (
-        'Highest CTE level achieved → first college enrollment → completion '
-        'outcome, 2024-25 cohort.'
+        'Highest CTE level achieved → first post-HS enrollment → completion '
+        'outcome. CTE detail is only loaded for 2024–26 school years.'
     ),
     'show_title': True,
     'show_subtitle': True,
@@ -418,11 +481,17 @@ SANKEY_CONFIG = {
         'grade_5_school': 'Elementary',
         'grade_8_school': 'Grade 8',
         'high_school_name': 'High School',
+        'colleges__0': 'Concurrent (HS)',
+        'colleges__1': 'Post-HS College 1',
+        'colleges__2': 'Post-HS College 2',
+        'colleges__3': 'Post-HS College 3',
+        'colleges__4': 'Post-HS College 4',
     },
     'sk_colleges_key': 'colleges',
     'sk_college_name_key': 'college',
-    'sk_max_college_steps': 4,
+    'sk_max_college_steps': 5,
     'sk_blank_label': '(Not reported)',
+    'sk_stop_at_blank_colleges': True,
     'sk_college_types': [],
     'sk_college_systems': [],
     'sk_college_filter_scope': 'first',
@@ -544,12 +613,14 @@ class Command(BaseCommand):
                     'base_table': 'student_pathways',
                     'distinct': False,
                     'columns': [
-                        'college', 'college_sequence', 'grade_5_school',
-                        'grade_8_school', 'high_school_name', 'cohort', 'students',
+                        'college', 'college_sequence', 'enrollment_phase',
+                        'grade_5_school', 'grade_8_school', 'high_school_name',
+                        'cohort', 'students',
                     ],
                     'column_mappings': {
                         'college': 'college',
                         'college_sequence': 'college_sequence',
+                        'enrollment_phase': 'enrollment_phase',
                         'grade_5_school': 'grade_5_school',
                         'grade_8_school': 'grade_8_school',
                         'high_school_name': 'high_school_name',

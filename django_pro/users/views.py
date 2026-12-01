@@ -1410,3 +1410,14 @@ def stop_impersonating(request):
     messages.info(request, "Impersonation ended.")
     return redirect('users:manage_users')
 
+
+@login_required
+def session_touch(request):
+    """Update session activity timestamp (idle logout); human interaction only."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'method_not_allowed'}, status=405)
+    from users.idle_session import touch_session_activity
+
+    touch_session_activity(request)
+    return JsonResponse({'ok': True})
+

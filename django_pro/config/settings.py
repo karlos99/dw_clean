@@ -95,6 +95,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'users.idle_session.IdleSessionMiddleware',
     'users.middleware.ActiveRoleMiddleware',
     'users.middleware.RedirectForbiddenToHomeMiddleware',
     'users.middleware.UsageTrackingMiddleware',
@@ -111,6 +112,7 @@ _TEMPLATE_CONTEXT_PROCESSORS = [
     'django.contrib.auth.context_processors.auth',
     'django.contrib.messages.context_processors.messages',
     'users.context_processors.navigation_pages',
+    'users.context_processors.idle_session_settings',
 ]
 
 if DEBUG:
@@ -277,6 +279,10 @@ STATIC_URL = 'static/'
 # Security settings
 SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'True') == 'True'
 SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'True') == 'True'
+
+# Idle logout: client warning uses IDLE_SESSION_WARNING_SECONDS; middleware enforces timeout.
+IDLE_SESSION_TIMEOUT_SECONDS = int(os.getenv('IDLE_SESSION_TIMEOUT_SECONDS', '300'))
+IDLE_SESSION_WARNING_SECONDS = int(os.getenv('IDLE_SESSION_WARNING_SECONDS', '30'))
 CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', 'True') == 'True'
 SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True

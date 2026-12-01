@@ -1,8 +1,15 @@
-from django.contrib.auth.signals import user_logged_out
+from django.contrib.auth.signals import user_logged_in, user_logged_out
 from django.dispatch import receiver
 from django.utils import timezone
 
+from .idle_session import touch_session_activity
 from .models import UsageSession, PageVisit
+
+
+@receiver(user_logged_in)
+def seed_idle_session_on_login(sender, request, user, **kwargs):
+    if request is not None:
+        touch_session_activity(request)
 
 
 @receiver(user_logged_out)
