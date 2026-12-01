@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import json
@@ -6620,4 +6621,15 @@ class ChartPerformanceAndReliabilityRegressionTests(TestCase):
         sql, _ = compile_dataset_to_sql(ds, projected_columns=projected)
         self.assertIn('"current_student"."grade"', sql)
         self.assertNotIn('"current_student"."homeless"', sql)
+
+
+class DataVizFilterBuilderMarkupTests(SimpleTestCase):
+    def test_value_picker_exposes_combobox_and_bulk_actions(self):
+        root = Path(__file__).resolve().parent.parent
+        template = (root / 'templates' / 'dataviz' / 'builder.html').read_text(encoding='utf-8')
+        script = (root / 'templates' / 'static' / 'js' / 'dataviz_app_dash.js').read_text(encoding='utf-8')
+        for hook in ('dv-filter-val-count', 'dv-filter-val-chevron', 'role="combobox"'):
+            self.assertIn(hook, template)
+        for hook in ('data-filter-select-all', 'data-filter-clear', '_updateFilterValState'):
+            self.assertIn(hook, script)
 

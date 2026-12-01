@@ -128,10 +128,10 @@ CHART_LIVE_TUNING = {
             'subject': ['ELA'],
             'assessment': ['Smarter Balanced'],
             'grade_label': [*CAASPP_GRADE_ORDER, DISTRICT_TOTAL_GRADE],
-            'school_scope': ['District', 'School'],
             'student_group': ['All Students'],
             'report_row_type': [
-                ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE, ROW_DISTRICT_ALL_GRADES,
+                ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE,
+                ROW_DISTRICT_ALL_GRADES, ROW_SCHOOL_ALL_GRADES,
             ],
         },
         'config': {**_PERCENT_1_AXIS_OFF, 'color_map': SB_CAST_GRADE_COLOR_MAP},
@@ -141,10 +141,10 @@ CHART_LIVE_TUNING = {
             'subject': ['Math'],
             'assessment': ['Smarter Balanced'],
             'grade_label': [*CAASPP_GRADE_ORDER, DISTRICT_TOTAL_GRADE],
-            'school_scope': ['District'],
             'student_group': ['All Students'],
             'report_row_type': [
-                ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE, ROW_DISTRICT_ALL_GRADES,
+                ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE,
+                ROW_DISTRICT_ALL_GRADES, ROW_SCHOOL_ALL_GRADES,
             ],
         },
         'config': {**_PERCENT_1_AXIS_OFF, 'color_map': SB_CAST_GRADE_COLOR_MAP},
@@ -153,10 +153,10 @@ CHART_LIVE_TUNING = {
         'source_filters': {
             'assessment': ['CAST'],
             'grade_label': [*CAST_GRADE_ORDER, DISTRICT_TOTAL_GRADE],
-            'school_scope': ['District'],
             'student_group': ['All Students'],
             'report_row_type': [
-                ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE, ROW_DISTRICT_ALL_GRADES,
+                ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE,
+                ROW_DISTRICT_ALL_GRADES, ROW_SCHOOL_ALL_GRADES,
             ],
         },
         'config': {**_PERCENT_1_AXIS_OFF, 'color_map': SB_CAST_GRADE_COLOR_MAP},
@@ -165,10 +165,10 @@ CHART_LIVE_TUNING = {
         'source_filters': {
             'assessment': ['ELPAC Summative'],
             'grade_label': [*ELPAC_GRADE_ORDER, DISTRICT_TOTAL_GRADE],
-            'school_scope': ['District'],
             'student_group': ['All Students'],
             'report_row_type': [
-                ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE, ROW_DISTRICT_ALL_GRADES,
+                ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE,
+                ROW_DISTRICT_ALL_GRADES, ROW_SCHOOL_ALL_GRADES,
             ],
         },
         'config': {
@@ -182,7 +182,6 @@ CHART_LIVE_TUNING = {
         'source_filters': {
             'assessment': ['ELPAC Summative'],
             'grade_label': [DISTRICT_TOTAL_GRADE],
-            'school_scope': ['District'],
         },
         'config': {**_PERCENT_1_AXIS_OFF, 'color_map': ELPAC_UI_COLOR_MAP},
     },
@@ -1000,7 +999,9 @@ def _chart_specs(year_order):
         return level_chart(
             name, title, 'grade_label,test_year_label', filters,
             sort_col='__manual__',
-            category_order=_composite_year_category_order(grade_order, year_order),
+            category_order=_composite_year_category_order(
+                [*grade_order, DISTRICT_TOTAL_GRADE], year_order,
+            ),
             group_order=year_order,
             skip_page_filters=_MULTI_YEAR_SKIP,
             multi_year_trend=True,
@@ -1648,6 +1649,25 @@ def qa_dataviz() -> int:
         if missing:
             failures.append(f"{spec['name']}: missing columns {sorted(missing)}")
             print(f"  FAIL {spec['name']}: missing columns {sorted(missing)}")
+
+    print('=== QA: school filter coverage ===')
+    for spec in charts:
+        sf = spec.get('source_filters') or {}
+        scope = sf.get('school_scope')
+        if scope and 'School' not in scope:
+            failures.append(f"{spec['name']}: school_scope excludes School")
+            print(f"  FAIL {spec['name']}: school_scope excludes School")
+            continue
+        rrt = set(sf.get('report_row_type') or [])
+        if not rrt:
+            continue
+        if ROW_DISTRICT_ALL_GRADES in rrt and ROW_SCHOOL_ALL_GRADES not in rrt:
+            failures.append(f"{spec['name']}: school rollup row missing")
+            print(f"  FAIL {spec['name']}: school rollup row missing")
+        if DISTRICT_TOTAL_GRADE in (sf.get('grade_label') or []):
+            if not {ROW_DISTRICT_ALL_GRADES, ROW_SCHOOL_ALL_GRADES} <= rrt:
+                failures.append(f"{spec['name']}: grade/total chart needs both rollups")
+                print(f"  FAIL {spec['name']}: grade/total chart needs both rollups")
 
     print('=== QA: CAASPP district rollups (students with scores) ===')
     expect_with_scores = {

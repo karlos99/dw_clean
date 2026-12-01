@@ -1150,9 +1150,14 @@
         const filterValSelEl    = document.getElementById('dv-filter-val-selected');
         const filterApplyBtn = document.getElementById('dv-filter-apply');
         const filterCancelInlineBtn = document.getElementById('dv-filter-cancel');
+        const filterValCountEl = document.getElementById('dv-filter-val-count');
+        const filterValChevronEl = document.getElementById('dv-filter-val-chevron');
+
+        const FILTER_OP_LABELS = { eq: '=', ne: '≠', contains: 'contains', gt: '>', lt: '<' };
 
         let _inlineFilters = [];  // [{col, op, val, values[]}]
         let _filterValPicked = []; // currently picked values in the builder
+        let _filterValFiltered = []; // values matching the current search (for select-all)
 
         function renderFilterChips() {
             if (!filterChipsEl) return;
@@ -1160,7 +1165,13 @@
             _inlineFilters.forEach((f, idx) => {
                 const chip = document.createElement('span');
                 chip.className = 'inline-flex items-center gap-1 px-2 py-0.5 bg-blue-100 text-blue-800 rounded-full text-[11px] font-semibold';
-                chip.innerHTML = `${escapeHtml(colDisplayLabel(f.col))} ${f.op} ${escapeHtml(f.val)} <span class="cursor-pointer hover:text-red-600 ml-0.5" data-fidx="${idx}">×</span>`;
+                const vals = Array.isArray(f.values) && f.values.length
+                    ? f.values
+                    : String(f.val || '').split(',').map((s) => s.trim()).filter(Boolean);
+                const shown = vals.slice(0, 2).join(', ') + (vals.length > 2 ? ` +${vals.length - 2} more` : '');
+                const opLabel = FILTER_OP_LABELS[f.op] || f.op;
+                chip.innerHTML = `${escapeHtml(colDisplayLabel(f.col))} <span class="font-normal text-blue-700">${escapeHtml(opLabel)}</span> ${escapeHtml(shown)} <button type="button" class="ml-0.5 text-blue-500 hover:text-red-600 leading-none" data-fidx="${idx}" aria-label="Remove filter">×</button>`;
+                chip.title = `${colDisplayLabel(f.col)} ${opLabel} ${vals.join(', ')}`;
                 chip.querySelector('[data-fidx]').addEventListener('click', () => {
                     _inlineFilters.splice(idx, 1);
                     renderFilterChips();
@@ -1190,22 +1201,54 @@
             _filterValPicked.forEach((v, i) => {
                 const c = document.createElement('span');
                 c.className = 'inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-blue-100 text-blue-800 rounded text-[10px] font-semibold';
-                c.innerHTML = escapeHtml(v) + ' <span class="cursor-pointer hover:text-red-600" data-vi="' + i + '">\u00d7</span>';
-                c.querySelector('[data-vi]').addEventListener('click', () => {
+                const label = document.createElement('span');
+                label.textContent = v;
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'ml-0.5 text-blue-500 hover:text-red-600 leading-none';
+                remove.textContent = '\u00d7';
+                remove.setAttribute('aria-label', 'Remove ' + v);
+                remove.addEventListener('click', () => {
                     _filterValPicked.splice(i, 1);
                     _renderValChips();
                     _renderValDropdown();
                 });
+                c.appendChild(label);
+                c.appendChild(remove);
                 filterValSelEl.appendChild(c);
             });
+            _updateFilterValState();
+        }
+
+        /** Refresh the selected count and Apply button state */
+        function _updateFilterValState() {
+            const typed = !!((filterValSearchEl && filterValSearchEl.value) || '').trim();
+            const count = _filterValPicked.length;
+            if (filterValCountEl) {
+                filterValCountEl.textContent = count ? count + ' selected' : '0 selected';
+                filterValCountEl.classList.toggle('text-blue-600', count > 0);
+                filterValCountEl.classList.toggle('text-slate-400', count === 0);
+            }
+            if (filterApplyBtn) {
+                filterApplyBtn.disabled = !(filterColSelEl && filterColSelEl.value && (count > 0 || typed));
+            }
+        }
+
+        /** Open/close the value dropdown and keep the combobox affordance in sync */
+        function _setValDropdownOpen(open) {
+            if (filterValDdEl) filterValDdEl.classList.toggle('hidden', !open);
+            if (filterValSearchEl) filterValSearchEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+            if (filterValChevronEl) filterValChevronEl.classList.toggle('rotate-180', open);
         }
 
         /** Build/filter the value dropdown list for the selected column */
         function _renderValDropdown(searchTerm) {
             if (!filterValDdEl) return;
             var col = filterColSelEl ? filterColSelEl.value : '';
+            if (searchTerm === undefined && filterValSearchEl) searchTerm = filterValSearchEl.value;
             if (!col || !state.rows || !state.rows.length) {
-                filterValDdEl.innerHTML = '<div class="px-2 py-1 text-[10px] text-slate-400">Select a column first</div>';
+                _filterValFiltered = [];
+                filterValDdEl.innerHTML = '<div class="px-3 py-4 text-center text-[11px] text-slate-400">Choose a column first</div>';
                 return;
             }
             // Gather unique values
@@ -1224,19 +1267,48 @@
             // Apply search filter
             var term = (searchTerm || '').toLowerCase().trim();
             var filtered = term ? uniq.filter(function (v) { return v.toLowerCase().includes(term); }) : uniq;
+            _filterValFiltered = filtered;
             // Limit display
             var MAX = 200;
             var shown = filtered.slice(0, MAX);
             var pickedSet = new Set(_filterValPicked);
 
             filterValDdEl.innerHTML = '';
+            var header = document.createElement('div');
+            header.className = 'sticky top-0 z-10 flex items-center justify-between gap-2 px-2 py-1.5 bg-white border-b border-slate-100';
+            header.innerHTML = '<span class="text-[10px] font-semibold text-slate-400">'
+                + (filtered.length
+                    ? filtered.length + ' value' + (filtered.length === 1 ? '' : 's')
+                        + (filtered.length > MAX ? ' (showing ' + MAX + ', type to narrow)' : '')
+                    : 'No matches')
+                + '</span>'
+                + '<span class="flex gap-2">'
+                + '<button type="button" class="text-[10px] font-bold text-blue-600 hover:text-blue-800" data-filter-select-all>Select all</button>'
+                + '<button type="button" class="text-[10px] font-bold text-slate-500 hover:text-slate-700" data-filter-clear>Clear</button>'
+                + '</span>';
+            filterValDdEl.appendChild(header);
+            header.querySelector('[data-filter-select-all]').addEventListener('click', function () {
+                _filterValFiltered.forEach(function (v) {
+                    if (!_filterValPicked.includes(v)) _filterValPicked.push(v);
+                });
+                _renderValChips();
+                _renderValDropdown();
+            });
+            header.querySelector('[data-filter-clear]').addEventListener('click', function () {
+                _filterValPicked = [];
+                _renderValChips();
+                _renderValDropdown();
+            });
             if (shown.length === 0) {
-                filterValDdEl.innerHTML = '<div class="px-2 py-1 text-[10px] text-slate-400">No matching values</div>';
+                var empty = document.createElement('div');
+                empty.className = 'px-3 py-4 text-center text-[11px] text-slate-400';
+                empty.textContent = 'No matching values';
+                filterValDdEl.appendChild(empty);
                 return;
             }
             shown.forEach(function (v) {
                 var lbl = document.createElement('label');
-                lbl.className = 'flex items-center gap-1.5 px-2 py-1 hover:bg-blue-50 text-xs cursor-pointer';
+                lbl.className = 'flex items-center gap-2 px-2 py-1.5 hover:bg-blue-50 text-xs cursor-pointer';
                 var cb = document.createElement('input');
                 cb.type = 'checkbox';
                 cb.className = 'rounded border-slate-300 text-blue-600 focus:ring-0';
@@ -1256,22 +1328,16 @@
                 lbl.appendChild(sp);
                 filterValDdEl.appendChild(lbl);
             });
-            if (filtered.length > MAX) {
-                var more = document.createElement('div');
-                more.className = 'px-2 py-1 text-[10px] text-slate-400';
-                more.textContent = '… ' + (filtered.length - MAX) + ' more — type to narrow';
-                filterValDdEl.appendChild(more);
-            }
         }
 
         /** Populate values when column is selected */
         if (filterColSelEl) {
             filterColSelEl.addEventListener('change', function () {
                 _filterValPicked = [];
+                if (filterValSearchEl) filterValSearchEl.value = '';
                 _renderValChips();
                 _renderValDropdown();
-                if (filterValDdEl) filterValDdEl.classList.remove('hidden');
-                if (filterValSearchEl) filterValSearchEl.value = '';
+                _setValDropdownOpen(true);
             });
         }
 
@@ -1279,10 +1345,15 @@
         if (filterValSearchEl) {
             filterValSearchEl.addEventListener('input', function () {
                 _renderValDropdown(filterValSearchEl.value);
-                if (filterValDdEl) filterValDdEl.classList.remove('hidden');
+                _updateFilterValState();
+                _setValDropdownOpen(true);
             });
             filterValSearchEl.addEventListener('focus', function () {
-                if (filterValDdEl) filterValDdEl.classList.remove('hidden');
+                _renderValDropdown(filterValSearchEl.value);
+                _setValDropdownOpen(true);
+            });
+            filterValSearchEl.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') _setValDropdownOpen(false);
             });
         }
 
@@ -1290,7 +1361,7 @@
         document.addEventListener('click', function (e) {
             var wrap = document.getElementById('dv-filter-val-wrap');
             if (wrap && !wrap.contains(e.target)) {
-                if (filterValDdEl) filterValDdEl.classList.add('hidden');
+                _setValDropdownOpen(false);
             }
         });
 
@@ -1298,9 +1369,11 @@
             addFilterBtn.addEventListener('click', () => {
                 populateFilterColSelect();
                 _filterValPicked = [];
-                _renderValChips();
+                _filterValFiltered = [];
                 if (filterValDdEl) filterValDdEl.innerHTML = '';
                 if (filterValSearchEl) filterValSearchEl.value = '';
+                _renderValChips();
+                _setValDropdownOpen(false);
                 if (filterBuilderEl) filterBuilderEl.classList.remove('hidden');
                 if (addFilterBtn) addFilterBtn.classList.add('hidden');
             });
@@ -1308,6 +1381,7 @@
 
         if (filterCancelInlineBtn) {
             filterCancelInlineBtn.addEventListener('click', () => {
+                _setValDropdownOpen(false);
                 if (filterBuilderEl) filterBuilderEl.classList.add('hidden');
                 if (addFilterBtn) addFilterBtn.classList.remove('hidden');
             });
@@ -1332,6 +1406,8 @@
                 if (addFilterBtn) addFilterBtn.classList.remove('hidden');
                 _filterValPicked = [];
                 if (filterValSearchEl) filterValSearchEl.value = '';
+                _renderValChips();
+                _setValDropdownOpen(false);
             });
         }
 
