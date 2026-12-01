@@ -1,0 +1,31 @@
+<div id="idle-logout-modal"
+     class="fixed inset-0 z-[100] hidden items-center justify-center bg-slate-900/60 px-4"
+     role="dialog"
+     aria-modal="true"
+     aria-labelledby="idle-logout-title"
+     aria-describedby="idle-logout-desc">
+    <div class="w-full max-w-md rounded-xl bg-white shadow-2xl border border-slate-200 p-6">
+        <h2 id="idle-logout-title" class="text-lg font-semibold text-slate-900">
+            Session expiring
+        </h2>
+        <p id="idle-logout-desc" class="mt-2 text-sm text-slate-600">
+            You have been inactive. You will be signed out in
+            <span id="idle-logout-countdown" class="font-semibold text-slate-900 tabular-nums">30</span>
+            seconds.
+        </p>
+        <p id="idle-logout-live" class="sr-only" aria-live="assertive" aria-atomic="true"></p>
+        <div class="mt-6 flex flex-wrap gap-3 justify-end">
+            <button type="button" id="idle-logout-stay"
+                    class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                Stay signed in
+            </button>
+            <button type="button" id="idle-logout-now"
+                    class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-slate-700 bg-slate-100 hover:bg-slate-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-400">
+                Log out now
+            </button>
+        </div>
+    </div>
+</div>
+<form id="idle-logout-form" method="post" action="{% url 'account_logout' %}" class="hidden">
+    {% csrf_token %}
+</form>

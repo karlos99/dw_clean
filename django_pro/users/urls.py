@@ -15,6 +15,7 @@ urlpatterns = [
     path('switch-role/', views.switch_role, name='switch_role'),
     path('impersonate/<int:user_id>/', views.impersonate_user, name='impersonate_user'),
     path('stop-impersonating/', views.stop_impersonating, name='stop_impersonating'),
+    path('session-touch/', views.session_touch, name='session_touch'),
     
     # Page management
     path('pages/', page_views.manage_pages, name='manage_pages'),

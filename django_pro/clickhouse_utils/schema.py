@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS current_student (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, stu_annual_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_STUDENT_ENROLL = """
@@ -155,7 +155,7 @@ CREATE TABLE IF NOT EXISTS student_enroll (
 )
 ENGINE = MergeTree
 ORDER BY (student_id, school_year, enter_date)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_RESULTS = """
@@ -172,7 +172,7 @@ CREATE TABLE IF NOT EXISTS results (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, test_group_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_TESTS = """
@@ -185,7 +185,7 @@ CREATE TABLE IF NOT EXISTS tests (
 )
 ENGINE = MergeTree
 ORDER BY (test_group_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_RESULTS_WITH_TESTS = """
@@ -205,7 +205,7 @@ CREATE TABLE IF NOT EXISTS results_with_tests (
 )
 ENGINE = MergeTree
 ORDER BY (ssid, school_year, test_name, subject)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_STUDENT_MARKS_LIST = """
@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS student_marks_list (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, subject, ssid, stu_annual_key, mark_period)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_NEXTYEARLIST_PLACEMENT = """
@@ -245,7 +245,7 @@ CREATE TABLE IF NOT EXISTS nextyearlist_placement (
 )
 ENGINE = MergeTree
 ORDER BY (ssid, school_year)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_SCHOOL = """
@@ -260,7 +260,7 @@ CREATE TABLE IF NOT EXISTS school (
 )
 ENGINE = MergeTree
 ORDER BY (dw_schoolkey)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_SCHEDULE_LIST = """
@@ -288,7 +288,7 @@ CREATE TABLE IF NOT EXISTS schedule_list (
 )
 ENGINE = MergeTree
 ORDER BY (stu_annual_key, schedule_id)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_RELATIVE_YEAR = """
@@ -301,7 +301,7 @@ CREATE TABLE IF NOT EXISTS relative_year (
 )
 ENGINE = MergeTree
 ORDER BY (school_year)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_MATHR_RECOMMENDATION = """
@@ -319,7 +319,7 @@ CREATE TABLE IF NOT EXISTS mathr_recommendation (
 )
 ENGINE = MergeTree
 ORDER BY (ssid, school_year)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_STUDENT_ATTENDANCE = """
@@ -344,7 +344,7 @@ CREATE TABLE IF NOT EXISTS student_attendance (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, attendance_row_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 # Column order must match PostgreSQL ``student_attendance`` for postgresql() reads.
@@ -378,7 +378,7 @@ CREATE TABLE IF NOT EXISTS student_incidents (
 )
 ENGINE = MergeTree
 ORDER BY (ssid, stu_annual_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_STUDENT_PROFILE = """
@@ -427,7 +427,7 @@ CREATE TABLE IF NOT EXISTS analytics_student_profile (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, stu_annual_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_STUDENT_RESULTS = """
@@ -458,7 +458,7 @@ CREATE TABLE IF NOT EXISTS analytics_student_results (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, test_name, subject, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_STUDENT_MARKS = """
@@ -488,7 +488,7 @@ CREATE TABLE IF NOT EXISTS analytics_student_marks (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, stu_annual_key, mark_period)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_AP_RESULTS = """
@@ -501,7 +501,7 @@ CREATE TABLE IF NOT EXISTS analytics_ap_results (
 )
 ENGINE = MergeTree
 ORDER BY (admin_year, ssid, exam_name)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_AP_AWARDS = """
@@ -512,7 +512,7 @@ CREATE TABLE IF NOT EXISTS analytics_ap_awards (
 )
 ENGINE = MergeTree
 ORDER BY (award_year, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_SAT_RESULTS = """
@@ -539,7 +539,7 @@ CREATE TABLE IF NOT EXISTS analytics_sat_results (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, test_date)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_PSAT_RESULTS = """
@@ -556,7 +556,7 @@ CREATE TABLE IF NOT EXISTS analytics_psat_results (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, psat_type, ssid, test_date)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_IB_RESULTS = """
@@ -576,7 +576,7 @@ CREATE TABLE IF NOT EXISTS analytics_ib_results (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, subject, level)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_SURVEY_RESPONSES = """
@@ -592,7 +592,7 @@ CREATE TABLE IF NOT EXISTS analytics_survey_responses (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, student_id, survey_type, question_order)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 # Dataset Builder read model for published AP exam rows.
@@ -608,7 +608,7 @@ CREATE TABLE IF NOT EXISTS analytics_dbuilder_ap_results (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, exam_name, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 # Dataset Builder read model for published Panorama responses, one row per
@@ -628,7 +628,7 @@ CREATE TABLE IF NOT EXISTS analytics_dbuilder_panorama_survey (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, survey_window, school, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_TEST_METADATA = """
@@ -641,7 +641,7 @@ CREATE TABLE IF NOT EXISTS analytics_test_metadata (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, test_name, subject, test_window, info_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_MARKS_METADATA = """
@@ -653,7 +653,7 @@ CREATE TABLE IF NOT EXISTS analytics_marks_metadata (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, subject, course_name, mark_period)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_STUDENT_COURSE_PROGRAM = """
@@ -667,7 +667,7 @@ CREATE TABLE IF NOT EXISTS analytics_student_course_program (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, stu_annual_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_COURSE_PROGRAM_VALUES = """
@@ -679,7 +679,7 @@ CREATE TABLE IF NOT EXISTS analytics_course_program_values (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, dimension, value, stu_annual_key)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_CCGI_FAVORITE_CAREER = """
@@ -696,7 +696,7 @@ CREATE TABLE IF NOT EXISTS analytics_ccgi_favorite_career (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, career)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_CCGI_CAREER_CLUSTER = """
@@ -714,7 +714,7 @@ CREATE TABLE IF NOT EXISTS analytics_ccgi_career_cluster (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, cluster)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_CCGI_COLLEGE_FINANCIAL = """
@@ -748,7 +748,7 @@ CREATE TABLE IF NOT EXISTS analytics_ccgi_college_financial (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_CCGI_COLLEGE_APPLICATION = """
@@ -773,7 +773,7 @@ CREATE TABLE IF NOT EXISTS analytics_ccgi_college_application (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, system, ssid, college_name)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_CCGI_APPLICATION_STATUS = """
@@ -794,7 +794,7 @@ CREATE TABLE IF NOT EXISTS analytics_ccgi_application_status (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, system, application_status, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_STUDENT_ATTENDANCE_WEEKLY = """
@@ -816,7 +816,7 @@ CREATE TABLE IF NOT EXISTS analytics_student_attendance_weekly (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, school_week, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_STUDENT_ENROLLMENT_EVENTS = """
@@ -851,7 +851,7 @@ CREATE TABLE IF NOT EXISTS analytics_student_enrollment_events (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, event_type, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_STUDENT_ENROLLMENT_WEEKLY = """
@@ -883,7 +883,7 @@ CREATE TABLE IF NOT EXISTS analytics_student_enrollment_weekly (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, school_week, ssid)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_STUDENT_INCIDENTS = """
@@ -917,7 +917,7 @@ CREATE TABLE IF NOT EXISTS analytics_student_incidents (
 )
 ENGINE = MergeTree
 ORDER BY (school_year, ssid, severity, incident_id)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 CREATE_ANALYTICS_SYNC_META = """
@@ -931,7 +931,7 @@ CREATE TABLE IF NOT EXISTS analytics_sync_meta (
 )
 ENGINE = ReplacingMergeTree(last_sync)
 ORDER BY table_name
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, allow_nullable_key = 1
 """
 
 PROJECTION_DDL = (

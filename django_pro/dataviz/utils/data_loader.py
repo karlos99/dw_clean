@@ -104,9 +104,12 @@ def run_raw_sql(sql: str) -> dict:
         return cached
 
     try:
-        from clickhouse_utils.executor import QueryExecutor
+        from clickhouse_utils.executor import QueryExecutor, _sql_requires_postgres
 
-        executor = QueryExecutor(analytics=True)
+        executor = QueryExecutor(
+            analytics=True,
+            force_postgres=_sql_requires_postgres(sql),
+        )
         result = executor.execute(sql)
 
         if result['error']:

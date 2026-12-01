@@ -1,3 +1,5 @@
+from django.conf import settings
+
 from .models_pages import Page, NavbarConfig
 from mathr.view_modules.access_utils import can_user_access_mathr
 from placementcards.view_modules.card_data_utils import (
@@ -390,3 +392,14 @@ def user_can_access_page(user, page):
     
     # Check if user has any of the required roles
     return bool(user_roles & set(page.required_roles))
+
+
+def idle_session_settings(request):
+    return {
+        'idle_session_timeout_seconds': getattr(
+            settings, 'IDLE_SESSION_TIMEOUT_SECONDS', 300,
+        ),
+        'idle_session_warning_seconds': getattr(
+            settings, 'IDLE_SESSION_WARNING_SECONDS', 30,
+        ),
+    }

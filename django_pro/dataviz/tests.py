@@ -5594,26 +5594,66 @@ class SankeyChartBuilderTests(SimpleTestCase):
         opt = build_option(self._pathways(), {}, {
             'chart_type': 'sankey',
             'sk_path_col': 'school_and_college_history',
+            'sk_max_college_steps': 5,
+            'sk_stage_labels': {
+                'colleges__0': 'Concurrent (HS)',
+                'colleges__1': 'Post-HS College 1',
+                'colleges__2': 'Post-HS College 2',
+            },
         })
         series = opt['series'][0]
         names = [node['name'] for node in series['data']]
         links = {(link['source'], link['target']): link['value'] for link in series['links']}
 
         self.assertIn('Elementary · Johnson', names)
-        self.assertIn('College 2 · CALIFORNIA STATE UNIVERSITY - SAN BERNARDINO', names)
+        self.assertIn(
+            'Post-HS College 1 · CALIFORNIA STATE UNIVERSITY - SAN BERNARDINO',
+            names,
+        )
         self.assertEqual(
-            links[('High School · Summit', 'College 1 · COLLEGE OF THE DESERT')],
+            links[(
+                'High School · Summit',
+                'Concurrent (HS) · COLLEGE OF THE DESERT',
+            )],
             2.0,
         )
         self.assertEqual(
             links[(
-                'College 1 · COLLEGE OF THE DESERT',
-                'College 2 · CALIFORNIA STATE UNIVERSITY - SAN BERNARDINO',
+                'Concurrent (HS) · COLLEGE OF THE DESERT',
+                'Post-HS College 1 · CALIFORNIA STATE UNIVERSITY - SAN BERNARDINO',
             )],
             1.0,
         )
         self.assertTrue(series['levels'])
         self.assertTrue(opt['__no_drill__'])
+
+    def test_pathway_stops_before_unreported_college_slots(self):
+        from dataviz.utils.chart_builder import build_option
+
+        rows = [{
+            'school_and_college_history': json.dumps({
+                'grade_5': 'Johnson',
+                'grade_8': 'Indio MS',
+                'high_school': 'Summit',
+                'colleges': [
+                    {'college': 'COLLEGE OF THE DESERT', 'college_sequence': 1},
+                ],
+            }),
+        }]
+        opt = build_option(rows, {}, {
+            'chart_type': 'sankey',
+            'sk_path_col': 'school_and_college_history',
+            'sk_max_college_steps': 3,
+            'sk_stage_labels': {
+                'colleges__1': 'Post-HS College 1',
+                'colleges__2': 'Post-HS College 2',
+            },
+            'sk_blank_label': '(Not reported)',
+            'sk_stop_at_blank_colleges': True,
+        })
+        names = [node['name'] for node in opt['series'][0]['data']]
+        self.assertTrue(any('COLLEGE OF THE DESERT' in name for name in names))
+        self.assertFalse(any('Post-HS College 2' in name for name in names))
 
     def test_college_type_filter_narrows_population(self):
         from dataviz.utils.chart_builder import build_option
@@ -5636,7 +5676,8 @@ class SankeyChartBuilderTests(SimpleTestCase):
             'sk_college_systems': ['UC'],
         })
         node_names = [node['name'] for node in opt['series'][0]['data']]
-        self.assertIn('College 1 · UNIVERSITY OF CALIFORNIA - RIVERSIDE', node_names)
+        # UC-only pathway uses college_sequence 1 → second college slot (not concurrent).
+        self.assertIn('College 2 · UNIVERSITY OF CALIFORNIA - RIVERSIDE', node_names)
         self.assertNotIn('College 1 · COLLEGE OF THE DESERT', node_names)
 
     def test_delimited_path_uses_college_stage_labels(self):
@@ -6016,6 +6057,7 @@ class SankeyOutcomeChartTests(SimpleTestCase):
             {
                 'hs_stage': 'Summit',
                 'first_stage': '2-Year College',
+                'transfer_stage': '2-Year → 4-Year',
                 'outcome_stage': 'Attended, Not Completed',
             }
             for _ in range(3)
@@ -6024,6 +6066,7 @@ class SankeyOutcomeChartTests(SimpleTestCase):
             {
                 'hs_stage': 'Summit',
                 'first_stage': '4-Year College',
+                'transfer_stage': 'Stayed at 4-Year',
                 'outcome_stage': "Bachelor's Degree",
             }
             for _ in range(2)
@@ -6031,6 +6074,7 @@ class SankeyOutcomeChartTests(SimpleTestCase):
         rows.append({
             'hs_stage': 'Summit',
             'first_stage': 'Never Enrolled',
+            'transfer_stage': '',
             'outcome_stage': '',
         })
 
@@ -6040,22 +6084,27 @@ class SankeyOutcomeChartTests(SimpleTestCase):
         links = [(link['source'], link['target']) for link in series['links']]
 
         self.assertEqual(nodes['High Schools · Summit'], 6)
-        self.assertEqual(nodes['First Enrollment · 2-Year College'], 3)
-        self.assertEqual(nodes['First Enrollment · Never Enrolled'], 1)
-        self.assertEqual(nodes['Completion Outcome · Attended, Not Completed'], 3)
+        self.assertEqual(nodes['First Post-HS Enrollment · 2-Year College'], 3)
+        self.assertEqual(nodes['First Post-HS Enrollment · Never Enrolled'], 1)
+        self.assertEqual(nodes['Highest Credential · Attended, Not Completed'], 3)
         self.assertIn(
             ('High Schools · Summit',
-             'First Enrollment · Never Enrolled'),
+             'First Post-HS Enrollment · Never Enrolled'),
             links,
         )
         self.assertNotIn(
-            ('First Enrollment · Never Enrolled',
-             'Completion Outcome · Attended, Not Completed'),
+            ('First Post-HS Enrollment · Never Enrolled',
+             'Highest Credential · Attended, Not Completed'),
             links,
         )
         self.assertEqual(
             [g['style']['text'] for g in opt.get('graphic', [])],
-            ['High Schools', 'First Enrollment', 'Completion Outcome'],
+            [
+                'High Schools',
+                'First Post-HS Enrollment',
+                'College Path',
+                'Highest Credential',
+            ],
         )
         self.assertIn('toFixed(1)', series['label']['__formatter_js__'])
         self.assertEqual(series['label'].get('backgroundColor'), '#ffffff')
@@ -6065,6 +6114,8 @@ class SankeyOutcomeChartTests(SimpleTestCase):
         from dataviz.management.commands.seed_student_pathways import OUTCOMES_SQL
 
         self.assertIn('NULLIF(BTRIM(high_school_name)', OUTCOMES_SQL)
+        self.assertIn('latest_degree_title', OUTCOMES_SQL)
+        self.assertIn('transfer_pathway', OUTCOMES_SQL)
         self.assertNotIn("'All Graduates' AS hs_stage", OUTCOMES_SQL)
 
 
@@ -6149,6 +6200,7 @@ class CTELevelOutcomeChartTests(SimpleTestCase):
                 'hs_stage': 'Summit',
                 'cte_level_stage': 'Completer',
                 'first_stage': '2-Year College',
+                'transfer_stage': 'No transfer',
                 'outcome_stage': 'Attended, Not Completed',
             }
             for _ in range(3)
@@ -6158,6 +6210,7 @@ class CTELevelOutcomeChartTests(SimpleTestCase):
                 'hs_stage': 'Summit',
                 'cte_level_stage': 'Concentrator',
                 'first_stage': '4-Year College',
+                'transfer_stage': 'Stayed at 4-Year',
                 'outcome_stage': 'Attended, Not Completed',
             }
             for _ in range(2)
@@ -6166,6 +6219,7 @@ class CTELevelOutcomeChartTests(SimpleTestCase):
             'hs_stage': 'Indio HS',
             'cte_level_stage': 'Intro',
             'first_stage': 'Never Enrolled',
+            'transfer_stage': '',
             'outcome_stage': '',
         })
 
@@ -6192,7 +6246,7 @@ class CTELevelOutcomeChartTests(SimpleTestCase):
         )
         self.assertIn(
             ('Highest CTE Level · Concentrator',
-             'First Enrollment · 4-Year College'),
+             'First Post-HS Enrollment · 4-Year College'),
             links,
         )
         self.assertEqual(
@@ -6200,8 +6254,9 @@ class CTELevelOutcomeChartTests(SimpleTestCase):
             [
                 'High Schools',
                 'Highest CTE Level',
-                'First Enrollment',
-                'Completion Outcome',
+                'First Post-HS Enrollment',
+                'College Path',
+                'Highest Credential',
             ],
         )
         self.assertIn('toFixed(1)', series['label']['__formatter_js__'])
