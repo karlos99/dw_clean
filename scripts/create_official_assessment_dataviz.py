@@ -646,6 +646,46 @@ long_levels AS (
         ('Level 1', 1, {_num('r.novice_el_perf_lvl_count')}, {_num('r.novice_el_perf_lvl_pcnt')})
     ) AS lvl(performance_level, level_rank, student_count, percent)
     WHERE r.data_source IN ('ia', 'altia')
+),
+-- Some loads omit a school's grade-13 (All Grades) row. Roll one up from the
+-- school's real grade rows so school totals and grade charts still work.
+official_school_all_keys AS (
+    SELECT DISTINCT assessment, subject, test_year, school_name, student_group
+    FROM long_levels
+    WHERE report_row_type = '{ROW_SCHOOL_ALL_GRADES}'
+),
+synth_school_all AS (
+    SELECT l.assessment, l.subject, l.test_year, l.test_year_label,
+           '{DISTRICT_TOTAL_GRADE}' AS grade_label,
+           l.school_scope, l.school_name, l.student_group, l.group_known, l.group_type,
+           '{ROW_SCHOOL_ALL_GRADES}' AS report_row_type,
+           SUM(l.student_count) AS students_with_scores,
+           l.is_subgroup, l.performance_level, l.level_rank,
+           SUM(l.student_count) AS student_count, 0 AS percent
+    FROM long_levels l
+    LEFT JOIN official_school_all_keys o
+      ON o.assessment = l.assessment AND o.subject = l.subject
+     AND o.test_year = l.test_year AND o.school_name = l.school_name
+     AND o.student_group = l.student_group
+    WHERE l.report_row_type = '{ROW_SCHOOL_BY_GRADE}'
+      AND l.grade_label NOT IN ('{DISTRICT_TOTAL_GRADE}', 'Other/Ungraded', 'Unknown')
+      AND o.assessment IS NULL
+    GROUP BY l.assessment, l.subject, l.test_year, l.test_year_label,
+             l.school_scope, l.school_name, l.student_group, l.group_known,
+             l.group_type, l.is_subgroup, l.performance_level, l.level_rank
+),
+combined AS (
+    SELECT assessment, subject, test_year, test_year_label, grade_label,
+           school_scope, school_name, student_group, group_known, group_type,
+           report_row_type, students_with_scores, is_subgroup,
+           performance_level, level_rank, student_count, percent
+    FROM long_levels
+    UNION ALL
+    SELECT assessment, subject, test_year, test_year_label, grade_label,
+           school_scope, school_name, student_group, group_known, group_type,
+           report_row_type, students_with_scores, is_subgroup,
+           performance_level, level_rank, student_count, percent
+    FROM synth_school_all
 )
 SELECT
     assessment, subject, test_year, test_year_label,
@@ -658,7 +698,7 @@ SELECT
     grade_label, student_group, group_known, group_type,
     report_row_type, students_with_scores,
     is_subgroup, performance_level, level_rank, student_count, percent
-FROM long_levels
+FROM combined
 """
 
 DOMAINS_SQL = f"""
@@ -862,8 +902,11 @@ def _chart_specs(year_order):
     filter_rollup_all_grades = {
         'report_row_type': [ROW_DISTRICT_ALL_GRADES, ROW_SCHOOL_ALL_GRADES],
     }
-    filter_by_grade = {
-        'report_row_type': [ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE],
+    filter_grade_chart = {
+        'report_row_type': [
+            ROW_DISTRICT_BY_GRADE, ROW_SCHOOL_BY_GRADE,
+            ROW_DISTRICT_ALL_GRADES, ROW_SCHOOL_ALL_GRADES,
+        ],
     }
     filter_school_rollup = {'report_row_type': [ROW_SCHOOL_ALL_GRADES]}
     _MULTI_YEAR_SKIP = ['test_year', 'grade']
@@ -987,11 +1030,11 @@ def _chart_specs(year_order):
     def grade_year_chart(name, title, assessment, subject=None, grade_order=None):
         grade_order = grade_order or CAASPP_GRADE_ORDER
         filters = _merge_filters(
-            filter_by_grade,
+            filter_grade_chart,
             {
                 'assessment': [assessment],
                 'student_group': ['All Students'],
-                'grade_label': grade_order,
+                'grade_label': [*grade_order, DISTRICT_TOTAL_GRADE],
             },
         )
         if subject:
@@ -1659,12 +1702,10 @@ def qa_dataviz() -> int:
             print(f"  FAIL {spec['name']}: school_scope excludes School")
             continue
         rrt = set(sf.get('report_row_type') or [])
-        if not rrt:
-            continue
         if ROW_DISTRICT_ALL_GRADES in rrt and ROW_SCHOOL_ALL_GRADES not in rrt:
             failures.append(f"{spec['name']}: school rollup row missing")
             print(f"  FAIL {spec['name']}: school rollup row missing")
-        if DISTRICT_TOTAL_GRADE in (sf.get('grade_label') or []):
+        if DISTRICT_TOTAL_GRADE in (sf.get('grade_label') or []) and rrt:
             if not {ROW_DISTRICT_ALL_GRADES, ROW_SCHOOL_ALL_GRADES} <= rrt:
                 failures.append(f"{spec['name']}: grade/total chart needs both rollups")
                 print(f"  FAIL {spec['name']}: grade/total chart needs both rollups")

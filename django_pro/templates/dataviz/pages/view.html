@@ -80,10 +80,8 @@
   .html-prose ol { list-style-type: decimal; padding-left: 1.5rem; margin: 0.5em 0; }
   .html-prose a  { color: #2563eb; text-decoration: underline; }
   .html-prose a:hover { color: #1d4ed8; }
-  /* Tree menu transitions */
-  .filter-tree-values { max-height: 14rem; overflow-y: auto; }
-  .filter-tag { animation: tagIn .15s ease-out; }
-  @keyframes tagIn { from { opacity:0; transform: scale(.9); } to { opacity:1; transform: scale(1); } }
+  /* Minimal filter popover scrollbar */
+  .dv-filter-scroll { max-height: 14rem; overflow-y: auto; scrollbar-width: thin; }
   /* Chart skeleton shimmer */
   @keyframes shimmer { 0%{background-position:-400px 0} 100%{background-position:400px 0} }
   .chart-skeleton { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%); background-size: 400px 100%; animation: shimmer 1.4s infinite; }
@@ -137,102 +135,173 @@
   </div>
   {% endif %}
 
-  {% if page.page_filters %}
-  <!-- Active filter tags -->
-  <div class="flex flex-wrap items-center gap-2 mb-4 min-h-[2rem]" x-show="tags.some(t => !t.hidden)" x-cloak>
-    <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide mr-1">Active Filters:</span>
+  {% if page.page_filters and has_visible_filters %}
+  <!-- Unified minimal filter menu + inline active chips -->
+  <div class="relative mb-6 flex flex-wrap items-center gap-1.5"
+       @click.outside="treeOpen = false"
+       @keydown.escape.window="treeOpen = false">
+    <button type="button"
+            @click="treeOpen = !treeOpen"
+            :aria-expanded="treeOpen"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all duration-150 select-none"
+            :class="tags.some(t => !t.hidden)
+              ? 'bg-slate-900 text-white border-slate-900 shadow-sm hover:bg-slate-800'
+              : (treeOpen
+                  ? 'bg-slate-50 text-slate-800 border-slate-300 shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-200/90 hover:border-slate-300 hover:bg-slate-50/70 hover:text-slate-800')">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path d="M3 4a1 1 0 011-1h16a1 1 0 010 2H4a1 1 0 01-1-1zm3 6a1 1 0 011-1h10a1 1 0 010 2H7a1 1 0 01-1-1zm2 6a1 1 0 011-1h6a1 1 0 010 2H9a1 1 0 01-1-1z"/>
+      </svg>
+      <span>Filters</span>
+      <span x-show="tags.some(t => !t.hidden)"
+            x-cloak
+            class="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-semibold leading-none"
+            x-text="tags.filter(t => !t.hidden).length"></span>
+      <svg class="w-3.5 h-3.5 shrink-0 transition-transform duration-150"
+           :class="treeOpen ? 'rotate-180' : ''"
+           fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path d="M19 9l-7 7-7-7"/>
+      </svg>
+    </button>
+
+    <!-- Inline active filter chips -->
     <template x-for="tag in tags" :key="tag.col + '::' + tag.value">
-      <span x-show="!tag.hidden" class="filter-tag inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-full text-xs font-medium">
-        <span x-text="tag.label + ': ' + tag.value"></span>
-        <button @click="removeTag(tag.col, tag.value)"
-                class="ml-0.5 text-blue-400 hover:text-blue-700 transition" aria-label="Remove filter">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+      <span x-show="!tag.hidden"
+            x-cloak
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200/80 text-xs font-medium">
+        <span class="text-slate-400" x-text="tag.label + ':'"></span>
+        <span x-text="tag.value"></span>
+        <button type="button"
+                @click="removeTag(tag.col, tag.value)"
+                class="ml-0.5 rounded-full p-0.5 text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 transition"
+                aria-label="Remove filter">
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
             <path d="M6 18L18 6M6 6l12 12"/>
           </svg>
         </button>
       </span>
     </template>
-    <button @click="clearAll()"
-            class="text-[10px] px-2 py-1 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-full transition">
+
+    <button type="button"
+            x-show="tags.some(t => !t.hidden)"
+            x-cloak
+            @click="clearAll()"
+            class="px-2 py-1 text-xs font-medium text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50/60 transition">
       Clear all
     </button>
-  </div>
 
-  {% if has_visible_filters %}
-  <!-- Filter menu (navbar-style overlay) -->
-  <div class="relative mb-6">
-    <button @click="treeOpen = !treeOpen"
-            class="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50 transition shadow-sm">
-      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-        <path d="M3 4a1 1 0 011-1h16a1 1 0 010 2H4a1 1 0 01-1-1zm3 6a1 1 0 011-1h10a1 1 0 010 2H7a1 1 0 01-1-1zm2 6a1 1 0 011-1h6a1 1 0 010 2H9a1 1 0 01-1-1z"/>
-      </svg>
-      <span x-text="treeOpen ? 'Hide Filters' : 'Filters'"></span>
-      <span x-show="tags.some(t => !t.hidden)"
-            class="bg-blue-600 text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center"
-            x-text="tags.filter(t => !t.hidden).length"></span>
-    </button>
-
-    <!-- Overlay dropdown panel -->
+    <!-- Unified dropdown popover -->
     <div x-show="treeOpen"
          x-transition:enter="transition ease-out duration-150"
-         x-transition:enter-start="opacity-0 -translate-y-1"
-         x-transition:enter-end="opacity-100 translate-y-0"
+         x-transition:enter-start="opacity-0 scale-95 -translate-y-1"
+         x-transition:enter-end="opacity-100 scale-100 translate-y-0"
          x-transition:leave="transition ease-in duration-100"
-         x-transition:leave-start="opacity-100 translate-y-0"
-         x-transition:leave-end="opacity-0 -translate-y-1"
-         @click.outside="treeOpen = false"
-         @keydown.escape.window="treeOpen = false"
+         x-transition:leave-start="opacity-100 scale-100 translate-y-0"
+         x-transition:leave-end="opacity-0 scale-95 -translate-y-1"
          x-cloak
-         class="absolute left-0 top-full mt-2 z-50 w-full max-w-xl bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+         class="absolute left-0 top-full mt-1.5 z-50 w-80 sm:w-96 bg-white border border-slate-200/90 rounded-xl shadow-lg shadow-slate-900/5 overflow-hidden">
       <div class="max-h-[28rem] overflow-y-auto divide-y divide-slate-100">
         {% for fdef in page.page_filters %}
         {% if not fdef.hidden %}
-        <div x-data="{ expanded: false, values: [], loading: false, loaded: false, search: '' }">
-          <button @click="expanded = !expanded; if (!loaded) { loadValues($el) }"
-                  class="w-full flex items-center justify-between px-4 py-2.5 text-left hover:bg-slate-50 transition"
+        <div x-data="{ expanded: false, values: [], loading: false, loaded: false, loadError: false, search: '' }">
+          <button type="button"
+                  @click="expanded = !expanded; if (expanded && !loaded) { loadValues($el) }; if (expanded) { $nextTick(() => $refs.searchInput && $refs.searchInput.focus()) }"
+                  class="w-full flex items-center justify-between px-3.5 py-2.5 text-left hover:bg-slate-50/80 transition"
                   data-filter-id="{{ fdef.id }}"
                   data-filter-col="{{ fdef.source_col }}"
                   data-filter-label="{{ fdef.label }}"
                   data-filter-widget="{{ fdef.widget|default:'select' }}">
-            <div class="flex items-center gap-2">
-              <svg class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200"
-                   :class="{ 'rotate-90': expanded }"
+            <div class="flex items-center gap-2 min-w-0">
+              <svg class="w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150"
+                   :class="{ 'rotate-90 text-slate-700': expanded }"
                    fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path d="M9 5l7 7-7 7"/>
               </svg>
-              <span class="text-sm font-semibold text-slate-700">{{ fdef.label }}</span>
-              <span class="text-[9px] text-slate-400 uppercase">{% if fdef.widget == 'multi' %}multi{% else %}single{% endif %}</span>
+              <span class="text-xs font-semibold text-slate-700 truncate">{{ fdef.label }}</span>
             </div>
-            <span class="text-[10px] text-blue-500 font-medium" x-show="getFilterTagCount('{{ fdef.source_col }}') > 0"
-                  x-text="getFilterTagCount('{{ fdef.source_col }}') + ' selected'"></span>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700"
+                    x-show="getFilterTagCount('{{ fdef.source_col }}') > 0"
+                    x-text="getFilterTagCount('{{ fdef.source_col }}') + ' selected'"></span>
+            </div>
           </button>
-          <div x-show="expanded" x-collapse x-cloak class="px-4 pb-3">
-            <input type="text" x-model="search" placeholder="Search…"
-                   class="w-full text-xs border border-slate-200 rounded-lg px-3 py-1.5 mb-2 focus:ring-1 focus:ring-blue-400 focus:border-blue-400">
-            <div x-show="loading" class="text-xs text-slate-400 py-2 text-center">Loading…</div>
-            <div x-show="!loading" class="filter-tree-values space-y-0.5">
+
+          <div x-show="expanded" class="px-3.5 pb-3 pt-0.5 bg-slate-50/40">
+            <div x-show="values.length > 5" class="mb-2">
+              <div class="relative">
+                <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                     fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+                </svg>
+                <input type="text"
+                       x-ref="searchInput"
+                       x-model="search"
+                       placeholder="Search…"
+                       class="w-full text-xs bg-white border border-slate-200/90 rounded-lg pl-7 pr-2.5 py-1.5 text-slate-700 placeholder-slate-400 focus:outline-none focus:border-slate-400 transition">
+              </div>
+            </div>
+
+            <div x-show="loading" class="text-xs text-slate-400 py-3 text-center">Loading…</div>
+            <div x-show="!loading" class="dv-filter-scroll space-y-0.5">
               <template x-for="val in filteredValues(values, search)" :key="val">
-                <label class="flex items-center gap-2 px-2 py-1 rounded-md hover:bg-blue-50 cursor-pointer text-sm text-slate-700"
-                       :class="{'bg-blue-50/60': isValueSelected('{{ fdef.source_col }}', val)}">
+                <label class="flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer text-xs transition"
+                       :class="isValueSelected('{{ fdef.source_col }}', val)
+                         ? 'bg-white text-slate-900 font-medium shadow-2xs ring-1 ring-slate-200/80'
+                         : 'text-slate-600 hover:bg-white/80 hover:text-slate-900'">
                   {% if fdef.widget == 'multi' %}
                   <input type="checkbox"
                          :value="val"
                          :checked="isValueSelected('{{ fdef.source_col }}', val)"
-                         @change="toggleValue('{{ fdef.source_col }}', '{{ fdef.label }}', val, $event.target.checked, 'multi')"
-                         class="rounded border-slate-300 text-blue-600 w-3.5 h-3.5 focus:ring-blue-400">
+                         @change="toggleValue('{{ fdef.source_col }}', '{{ fdef.label|escapejs }}', val, $event.target.checked, 'multi')"
+                         class="sr-only">
+                  <span class="w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition"
+                        :class="isValueSelected('{{ fdef.source_col }}', val)
+                          ? 'bg-slate-900 border-slate-900 text-white'
+                          : 'border-slate-300 bg-white'">
+                    <svg x-show="isValueSelected('{{ fdef.source_col }}', val)" class="w-2.5 h-2.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                      <path d="M5 13l4 4L19 7"/>
+                    </svg>
+                  </span>
                   {% else %}
                   <input type="radio"
                          :name="'pf_{{ fdef.source_col }}'"
                          :value="val"
                          :checked="isValueSelected('{{ fdef.source_col }}', val)"
-                         @change="toggleValue('{{ fdef.source_col }}', '{{ fdef.label }}', val, true, 'select')"
-                         class="border-slate-300 text-blue-600 w-3.5 h-3.5 focus:ring-blue-400">
+                         @change="toggleValue('{{ fdef.source_col }}', '{{ fdef.label|escapejs }}', val, true, 'select')"
+                         class="sr-only">
+                  <span class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 transition"
+                        :class="isValueSelected('{{ fdef.source_col }}', val)
+                          ? 'border-slate-900'
+                          : 'border-slate-300 bg-white'">
+                    <span x-show="isValueSelected('{{ fdef.source_col }}', val)" class="w-1.5 h-1.5 rounded-full bg-slate-900"></span>
+                  </span>
                   {% endif %}
-                  <span x-text="val"></span>
+                  <span class="truncate" x-text="val"></span>
                 </label>
               </template>
-              <div x-show="values.length === 0 && !loading"
-                   class="text-xs text-slate-400 text-center py-2">No values available</div>
+              <div x-show="loadError && !loading"
+                   class="text-xs text-red-500 text-center py-2">Could not load options</div>
+              <div x-show="!loadError && filteredValues(values, search).length === 0 && !loading"
+                   class="text-xs text-slate-400 text-center py-2">No matching values</div>
+            </div>
+
+            <div x-show="!loading && (values.length > 0 && ('{{ fdef.widget|default:'select' }}' === 'multi' || getFilterTagCount('{{ fdef.source_col }}') > 0))"
+                 class="flex items-center justify-between pt-2 mt-1.5 border-t border-slate-200/70 text-[11px]">
+              {% if fdef.widget == 'multi' %}
+              <button type="button"
+                      @click="selectAllForFilter('{{ fdef.source_col }}', '{{ fdef.label|escapejs }}', filteredValues(values, search))"
+                      class="font-medium text-slate-600 hover:text-slate-900 transition">
+                Select all
+              </button>
+              {% else %}
+              <span></span>
+              {% endif %}
+              <button type="button"
+                      x-show="getFilterTagCount('{{ fdef.source_col }}') > 0"
+                      @click="clearFilter('{{ fdef.source_col }}')"
+                      class="font-medium text-slate-400 hover:text-red-600 transition">
+                Clear
+              </button>
             </div>
           </div>
         </div>
@@ -241,7 +310,6 @@
       </div>
     </div>
   </div>
-  {% endif %}
   {% endif %}
 
   <!-- Rows (layout sections) -->
@@ -1036,20 +1104,27 @@
         _persistPageTags(this.tags);
       },
 
-      /* ── Loading values for a tree node ── */
+      /* ── Loading values for a filter popover ── */
       loadValues(btnEl) {
         const parent = btnEl.closest('[x-data]');
         const id = btnEl.dataset.filterId;
         if (!parent || !id) return;
         const scope = Alpine.$data(parent);
         scope.loading = true;
+        scope.loadError = false;
         fetch(_FILTER_OPTIONS_TPL.replace('FILTERID', encodeURIComponent(id)), { credentials: 'same-origin' })
-          .then(r => r.json())
+          .then(r => {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
           .then(data => {
             scope.values = (data.values || []).map(v => String(v));
             scope.loaded = true;
           })
-          .catch(() => { scope.values = []; })
+          .catch(() => {
+            scope.values = [];
+            scope.loadError = true;
+          })
           .finally(() => { scope.loading = false; });
       },
 
@@ -1066,6 +1141,35 @@
 
       getFilterTagCount(col) {
         return this.tags.filter(t => t.col === col).length;
+      },
+
+      getFilterSummary(col, label) {
+        const matching = this.tags.filter(t => t.col === col);
+        if (matching.length === 0) return label;
+        if (matching.length === 1) return `${label}: ${matching[0].value}`;
+        return `${label} · ${matching.length}`;
+      },
+
+      clearFilter(col) {
+        if (!this.tags.some(t => t.col === col)) return;
+        this.tags = this.tags.filter(t => t.col !== col);
+        this._persist();
+        this.refreshCharts([col]);
+      },
+
+      selectAllForFilter(col, label, values) {
+        let changed = false;
+        for (const val of (values || [])) {
+          const v = String(val);
+          if (!this.isValueSelected(col, v)) {
+            this.tags.push({ col, label, value: v });
+            changed = true;
+          }
+        }
+        if (changed) {
+          this._persist();
+          this.refreshCharts([col]);
+        }
       },
 
       toggleValue(col, label, val, checked, widget) {

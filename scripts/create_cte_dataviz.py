@@ -25,8 +25,11 @@ PREFIX = 'CTE •'
 CHART_FOLDER = 'cte'
 CHART_ROOT_FOLDER = 'College_and_Career_Readiness'
 DATASET_FOLDER = 'College & Career Readiness / CTE'
-PAGE_SLUG = 'cte-pathways'
-PAGE_TITLE = 'CTE Pathways'
+PARTICIPATION_PAGE_SLUG = 'cte-participation'
+PARTICIPATION_PAGE_TITLE = 'CTE Participation'
+COMPLETION_PAGE_SLUG = 'cte-completion'
+COMPLETION_PAGE_TITLE = 'CTE Completion'
+LEGACY_PAGE_SLUG = 'cte-pathways'
 MENU_SLUG = 'college-career-readiness'
 MENU_NAME = 'College & Career Readiness'
 MENU_ORDER = 56
@@ -905,6 +908,68 @@ def _chart_specs() -> list[dict]:
 
         # ── Participation ──────────────────────────────────────────────
         {
+            'name': f'{PREFIX} Pathway and Stage Flow',
+            'chart_type': 'sankey',
+            'dataset': pathway_ds,
+            'drill_columns': _PATHWAY_COLUMNS,
+            'column_defs': {
+                'industry_sector': 'Industry Sector',
+                'cte_pathway': 'Career Pathway',
+                'pathway_status': 'Pathway Stage',
+                'completion_bucket': 'Completion Status',
+            },
+            'config': {
+                'chart_type': 'sankey',
+                'chart_title': 'CTE: Pathway & Stage Flow',
+                'chart_subtitle': (
+                    'Industry sector → career pathway → pathway stage → completion status.'
+                ),
+                'x_col': '',
+                'sk_path_col': '',
+                'sk_stage_cols': [
+                    'industry_sector',
+                    'cte_pathway',
+                    'pathway_status',
+                    'completion_bucket',
+                ],
+                'sk_stage_labels': {
+                    'industry_sector': 'Industry Sector',
+                    'cte_pathway': 'Career Pathway',
+                    'pathway_status': 'Pathway Stage',
+                    'completion_bucket': 'Completion Status',
+                },
+                'sk_exclude_hs_from_grade8': False,
+                'sk_blank_label': '',
+                'sk_label_mode': 'value',
+                'sk_label_width': 190,
+                'sk_label_box': True,
+                'sk_label_position': 'auto',
+                'sk_right_padding': 18,
+                'sk_label_min_value': 0,
+                'sk_color_mode': 'stage',
+                'sk_order_mode': 'value',
+                'sk_link_color_mode': 'source',
+                'sk_top_per_stage': 12,
+                'sk_group_after_stage': 1,
+                'sk_max_nodes': 200,
+                'sk_min_link_value': 2,
+                'sk_node_align': 'justify',
+                'sk_orient': 'horizontal',
+                'sk_layout_iterations': 0,
+                'sk_node_width': 16,
+                'sk_node_gap': 14,
+                'sk_show_labels': True,
+                'sk_show_stage_flow': True,
+                'sk_curveness': 0.45,
+                'sk_line_opacity': 0.3,
+                'container_height': 850,
+                'show_title': True,
+                'show_subtitle': True,
+                'show_tooltip': True,
+                'sk_series_name': 'CTE Pathway & Stage Flow',
+            },
+        },
+        {
             'name': f'{PREFIX} Participation Stages by Year',
             'chart_type': 'stacked_bar',
             'dataset': participation_year_ds,
@@ -1168,6 +1233,18 @@ def _chart_specs() -> list[dict]:
                 st_col_group_sep=' · ', sort_col='__alpha__',
             ),
         },
+        {
+            'name': f'{PREFIX} Course Enrollment by School',
+            'chart_type': 'summary_table',
+            'dataset': course_ds,
+            'drill_columns': _COURSE_COLUMNS,
+            'column_defs': {'school': 'School', 'year_course_level': 'Year · Course Level'},
+            'config': _summary_cfg(
+                'CTE: Course Enrollment by School',
+                'school', 'year_course_level',
+                st_col_group_sep=' · ', sort_col='__alpha__',
+            ),
+        },
 
         # ── Completion ──────────────────────────────────────────────────
         {
@@ -1191,12 +1268,12 @@ def _chart_specs() -> list[dict]:
             'name': f'{PREFIX} Current On-Track Students by Pathway',
             'chart_type': 'bar',
             'dataset': pathway_ds,
-            'source_filters': {'year_scope': ['Current'], 'is_on_track': [1]},
+            'source_filters': {'is_on_track': [1]},
             'drill_columns': _PATHWAY_COLUMNS,
             'drill_through_filter_map': {'x_col': 'cte_pathway', 'series_col': ''},
             'column_defs': {'cte_pathway': 'Career Pathway', 'ssid': 'On-Track Students'},
             'config': _base_cfg(
-                'CTE: Current On-Track Students by Pathway',
+                'CTE: On-Track Students by Pathway',
                 x_col='cte_pathway', y_col='ssid', agg='count_unique',
                 bar_orientation='horizontal', top_n=30,
             ),
@@ -1205,11 +1282,11 @@ def _chart_specs() -> list[dict]:
             'name': f'{PREFIX} Current On-Track by Pathway and Industry',
             'chart_type': 'summary_table',
             'dataset': pathway_ds,
-            'source_filters': {'year_scope': ['Current'], 'is_on_track': [1]},
+            'source_filters': {'is_on_track': [1]},
             'drill_columns': _PATHWAY_COLUMNS,
             'column_defs': {'cte_pathway': 'Career Pathway', 'industry_sector': 'Industry Sector'},
             'config': _summary_cfg(
-                'CTE: Current On-Track Students by Pathway and Industry',
+                'CTE: On-Track Students by Pathway and Industry',
                 'cte_pathway', 'industry_sector', sort_col='__alpha__',
             ),
         },
@@ -1217,29 +1294,77 @@ def _chart_specs() -> list[dict]:
             'name': f'{PREFIX} Past CTE Completers by Pathway and Year',
             'chart_type': 'summary_table',
             'dataset': pathway_ds,
-            'source_filters': {'is_completer': [1], 'year_scope': ['Prior']},
+            'source_filters': {'is_completer': [1]},
             'drill_columns': _PATHWAY_COLUMNS,
             'column_defs': {'cte_pathway': 'Career Pathway', 'school_year': 'School Year'},
             'config': _summary_cfg(
-                'CTE: Past CTE Completers by Pathway and Year',
+                'CTE: CTE Completers by Pathway and Year',
                 'cte_pathway', 'school_year', sort_col='__alpha__',
+            ),
+        },
+        {
+            'name': f'{PREFIX} CTE Completers by Industry and Year (Table)',
+            'chart_type': 'summary_table',
+            'dataset': pathway_ds,
+            'source_filters': {'is_completer': [1]},
+            'drill_columns': _PATHWAY_COLUMNS,
+            'column_defs': {'industry_sector': 'Industry Sector', 'school_year': 'School Year'},
+            'config': _summary_cfg(
+                'CTE: CTE Completers by Industry Sector and Year',
+                'industry_sector', 'school_year', sort_col='__alpha__',
+            ),
+        },
+        {
+            'name': f'{PREFIX} CTE Completers by Pathway Code and Year',
+            'chart_type': 'summary_table',
+            'dataset': pathway_ds,
+            'source_filters': {'is_completer': [1]},
+            'drill_columns': _PATHWAY_COLUMNS,
+            'column_defs': {'pathway_code': 'Pathway Code', 'school_year': 'School Year'},
+            'config': _summary_cfg(
+                'CTE: CTE Completers by Pathway Code and Year',
+                'pathway_code', 'school_year', sort_col='__alpha__',
+            ),
+        },
+        {
+            'name': f'{PREFIX} CTE Completers by School and Year',
+            'chart_type': 'summary_table',
+            'dataset': pathway_ds,
+            'source_filters': {'is_completer': [1]},
+            'drill_columns': _PATHWAY_COLUMNS,
+            'column_defs': {'school': 'CTE School', 'school_year': 'School Year'},
+            'config': _summary_cfg(
+                'CTE: CTE Completers by School and Year',
+                'school', 'school_year', sort_col='__alpha__',
             ),
         },
         {
             'name': f'{PREFIX} Past CTE Completers by Industry and Year',
             'chart_type': 'stacked_bar',
             'dataset': pathway_ds,
-            'source_filters': {'is_completer': [1], 'year_scope': ['Prior']},
+            'source_filters': {'is_completer': [1]},
             'drill_columns': _PATHWAY_COLUMNS,
             'drill_through_filter_map': {'x_col': 'school_year', 'series_col': 'industry_sector'},
             'column_defs': {'school_year': 'School Year', 'industry_sector': 'Industry Sector', 'ssid': 'Completers'},
             'config': _stacked_cfg(
-                'CTE: Past CTE Completers by Industry and Year',
+                'CTE: CTE Completers by Industry and Year',
                 x_col='school_year', y_col='ssid', agg='count_unique',
                 stack_col='industry_sector', series_col='industry_sector',
                 sort_col='school_year', sort_dir='asc', legend_pos='right',
                 show_percent=False, y_axis_max=None,
                 **_multi_year(),
+            ),
+        },
+        {
+            'name': f'{PREFIX} Student Pathway Status by School',
+            'chart_type': 'summary_table',
+            'dataset': pathway_ds,
+            'drill_columns': _PATHWAY_COLUMNS,
+            'column_defs': {'school': 'School', 'year_completion': 'Year · Status'},
+            'config': _summary_cfg(
+                'CTE: Student Pathway Status by School',
+                'school', 'year_completion',
+                st_col_group_sep=' · ', sort_col='__alpha__',
             ),
         },
 
@@ -1373,55 +1498,31 @@ def _chart_specs() -> list[dict]:
                 show_percent=False, y_axis_max=None,
             ),
         },
-
-        # ── Detail tables ───────────────────────────────────────────────
-        {
-            'name': f'{PREFIX} Student Pathway Status by School',
-            'chart_type': 'summary_table',
-            'dataset': pathway_ds,
-            'drill_columns': _PATHWAY_COLUMNS,
-            'column_defs': {'school': 'School', 'year_completion': 'Year · Status'},
-            'config': _summary_cfg(
-                'CTE: Student Pathway Status by School',
-                'school', 'year_completion',
-                st_col_group_sep=' · ', sort_col='__alpha__',
-            ),
-        },
-        {
-            'name': f'{PREFIX} Course Enrollment by School',
-            'chart_type': 'summary_table',
-            'dataset': course_ds,
-            'drill_columns': _COURSE_COLUMNS,
-            'column_defs': {'school': 'School', 'year_course_level': 'Year · Course Level'},
-            'config': _summary_cfg(
-                'CTE: Course Enrollment by School',
-                'school', 'year_course_level',
-                st_col_group_sep=' · ', sort_col='__alpha__',
-            ),
-        },
     ]
     return charts
 
 
-PAGE_SPEC = {
-    'title': PAGE_TITLE,
-    'slug': PAGE_SLUG,
-    'folder': 'College & Career Readiness',
-    'description': (
-        'CTE participation and course enrollment by CTE course site, grade, pathway, '
-        'industry sector, and course level. School means the school where the CTE '
-        'course is offered (not the student enrollment school). Charts and tables use '
-        'the most recent three years; '
-        'year-grouped tables show the year header with the measurement beneath it. '
-        'The Participation tab groups students by pathway stage (completer, capstone, '
-        'intro + concentration without capstone, intro only) by school year, and flags '
-        'students in multiple pathways or with multiple completions. Tracks pathway completion '
-        'status over time, current on-track students, and past CTE completers. '
-        'The Demographics tab compares participation by race and '
-        'by student program membership (ELL, GATE, SED, SPED, Migrant, Foster). '
-        'Click a chart or table cell to drill into CTE records.'
-    ),
-    'page_filters': [
+def _base_page_filters(include_school_year: bool = False) -> list[dict]:
+    filters = []
+    if include_school_year:
+        filters.append({
+            'id': 'school_year', 'label': 'School Year',
+            'source_col': 'school_year', 'source_table': 'coursecatalog_cte_details',
+            'source_distinct_sql': f"""
+WITH
+{_YEAR_WINDOW_CTE}
+SELECT DISTINCT
+    CASE WHEN d.school_year ~ '^[0-9]{{4}}$'
+         THEN d.school_year || '-' || lpad(((d.school_year)::int + 1)::text, 4, '0')
+         ELSE d.school_year END AS v
+FROM coursecatalog_cte_details d
+WHERE d.school_year IS NOT NULL AND btrim(d.school_year) <> ''
+  AND d.school_year IN (SELECT split_part(school_year, '-', 1) FROM year_window)
+ORDER BY v DESC
+""",
+            'widget': 'multi', 'default_val': '', 'hidden': False,
+        })
+    filters.extend([
         {
             'id': 'school', 'label': 'CTE School (course site)', 'source_col': 'school',
             'source_table': 'coursecatalog_cte_details',
@@ -1503,12 +1604,34 @@ ORDER BY v
                 ('sped', 'SPED'),
             )
         ],
-    ],
-    'tabs': [
-        'Overview', 'Participation', 'Pathways & Industry', 'Courses',
-        'Completion', 'Demographics', 'Detail Tables',
-    ],
-    'rows': [
+    ])
+    return filters
+
+
+PAGE_SPECS = [
+    {
+        'title': PARTICIPATION_PAGE_TITLE,
+        'slug': PARTICIPATION_PAGE_SLUG,
+        'folder': 'College & Career Readiness',
+        'description': (
+            'CTE participation and course enrollment by CTE course site, grade, pathway, '
+            'industry sector, and course level. School means the school where the CTE '
+            'course is offered (not the student enrollment school). Charts and tables use '
+            'the most recent three years; '
+            'year-grouped tables show the year header with the measurement beneath it. '
+            'The Participation tab includes a Sankey flow across industry, pathway, stage, '
+            'and completion status, groups students by pathway stage by school year, and '
+            'flags students in multiple pathways or with multiple completions. '
+            'The Demographics tab compares participation by race and '
+            'by student program membership (ELL, GATE, SED, SPED, Migrant, Foster). '
+            'Click a chart or table cell to drill into CTE records.'
+        ),
+        'page_filters': _base_page_filters(include_school_year=False),
+        'tabs': [
+            'Overview', 'Participation', 'Pathways & Industry', 'Courses',
+            'Demographics',
+        ],
+        'rows': [
         {'tab': 'Overview', 'label': 'Participation', 'sections': [
             {'chart': f'{PREFIX} Students Taking CTE Courses by Year', 'gs_x': 0, 'gs_w': 6, 'gs_h': 8},
             {'chart': f'{PREFIX} Course Enrollments by Year', 'gs_x': 6, 'gs_w': 6, 'gs_h': 8},
@@ -1521,6 +1644,9 @@ ORDER BY v
         ]},
         {'tab': 'Overview', 'label': 'Industry participation over the years', 'sections': [
             {'chart': f'{PREFIX} Pathway Participation by Industry over the Years', 'gs_x': 0, 'gs_w': 12, 'gs_h': 10},
+        ]},
+        {'tab': 'Participation', 'label': 'Pathway and stage flow (Sankey)', 'sections': [
+            {'chart': f'{PREFIX} Pathway and Stage Flow', 'gs_x': 0, 'gs_w': 12, 'gs_h': 16},
         ]},
         {'tab': 'Participation', 'label': 'Participation stages by year', 'sections': [
             {'chart': f'{PREFIX} Participation Stages by Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 10},
@@ -1552,6 +1678,18 @@ ORDER BY v
         {'tab': 'Participation', 'label': 'Multiple completions (last 3 years)', 'sections': [
             {'chart': f'{PREFIX} Multiple Completions (Last 3 Years)', 'gs_x': 0, 'gs_w': 12, 'gs_h': 10},
         ]},
+        {'tab': 'Participation', 'label': 'Pathway completion status by year', 'sections': [
+            {'chart': f'{PREFIX} Pathway Completion Status by Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 8},
+        ]},
+        {'tab': 'Participation', 'label': 'On-track students by pathway', 'sections': [
+            {'chart': f'{PREFIX} Current On-Track Students by Pathway', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
+        ]},
+        {'tab': 'Participation', 'label': 'On-track students by pathway and industry', 'sections': [
+            {'chart': f'{PREFIX} Current On-Track by Pathway and Industry', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
+        ]},
+        {'tab': 'Participation', 'label': 'Pathway status by school', 'sections': [
+            {'chart': f'{PREFIX} Student Pathway Status by School', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
+        ]},
         {'tab': 'Pathways & Industry', 'label': 'Career pathways by year', 'sections': [
             {'chart': f'{PREFIX} Students by Career Pathway', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
         ]},
@@ -1576,20 +1714,8 @@ ORDER BY v
         {'tab': 'Courses', 'label': 'Course enrollment by pathway, year, and level', 'sections': [
             {'chart': f'{PREFIX} Course Enrollment by Pathway, Year, and Level', 'gs_x': 0, 'gs_w': 12, 'gs_h': 18},
         ]},
-        {'tab': 'Completion', 'label': 'Pathway completion status', 'sections': [
-            {'chart': f'{PREFIX} Pathway Completion Status by Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 8},
-        ]},
-        {'tab': 'Completion', 'label': 'Current on-track students by pathway', 'sections': [
-            {'chart': f'{PREFIX} Current On-Track Students by Pathway', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
-        ]},
-        {'tab': 'Completion', 'label': 'Current on-track by pathway and industry', 'sections': [
-            {'chart': f'{PREFIX} Current On-Track by Pathway and Industry', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
-        ]},
-        {'tab': 'Completion', 'label': 'Past completers by pathway and year', 'sections': [
-            {'chart': f'{PREFIX} Past CTE Completers by Pathway and Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 16},
-        ]},
-        {'tab': 'Completion', 'label': 'Past completers by industry and year', 'sections': [
-            {'chart': f'{PREFIX} Past CTE Completers by Industry and Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
+        {'tab': 'Courses', 'label': 'Course enrollment by school', 'sections': [
+            {'chart': f'{PREFIX} Course Enrollment by School', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
         ]},
         {'tab': 'Demographics', 'label': 'Students by race', 'sections': [
             {'chart': f'{PREFIX} Students by Race', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
@@ -1615,14 +1741,40 @@ ORDER BY v
         {'tab': 'Demographics', 'label': 'Industry participation by student program', 'sections': [
             {'chart': f'{PREFIX} Industry Participation by Student Program', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
         ]},
-        {'tab': 'Detail Tables', 'label': 'Pathway status by school', 'sections': [
-            {'chart': f'{PREFIX} Student Pathway Status by School', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
-        ]},
-        {'tab': 'Detail Tables', 'label': 'Course enrollment by school', 'sections': [
-            {'chart': f'{PREFIX} Course Enrollment by School', 'gs_x': 0, 'gs_w': 12, 'gs_h': 14},
-        ]},
-    ],
-}
+        ],
+    },
+    {
+        'title': COMPLETION_PAGE_TITLE,
+        'slug': COMPLETION_PAGE_SLUG,
+        'folder': 'College & Career Readiness',
+        'description': (
+            'CTE pathway completers across the most recent three school years, '
+            'with separate count tables by career pathway, industry sector, '
+            'pathway code, and CTE school. Filter by school year, CTE school, '
+            'enrolled school, grade, or demographics, and click any chart or '
+            'table cell to drill into completer records.'
+        ),
+        'page_filters': _base_page_filters(include_school_year=True),
+        'tabs': [],
+        'rows': [
+            {'label': 'CTE completers by industry and year', 'sections': [
+                {'chart': f'{PREFIX} Past CTE Completers by Industry and Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
+            ]},
+            {'label': 'CTE completers by career pathway', 'sections': [
+                {'chart': f'{PREFIX} Past CTE Completers by Pathway and Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 16},
+            ]},
+            {'label': 'CTE completers by industry sector', 'sections': [
+                {'chart': f'{PREFIX} CTE Completers by Industry and Year (Table)', 'gs_x': 0, 'gs_w': 12, 'gs_h': 12},
+            ]},
+            {'label': 'CTE completers by pathway code', 'sections': [
+                {'chart': f'{PREFIX} CTE Completers by Pathway Code and Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 16},
+            ]},
+            {'label': 'CTE completers by school', 'sections': [
+                {'chart': f'{PREFIX} CTE Completers by School and Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 10},
+            ]},
+        ],
+    },
+]
 
 
 # ── Django / data helpers ────────────────────────────────────────────────────
@@ -1959,7 +2111,7 @@ def cleanup_stale_charts(keep_names):
     print(f'  stale CTE charts removed: {count}')
 
 
-def upsert_page(charts, owner):
+def upsert_page(spec, charts, owner):
     from django.db import transaction
     from dataviz.models import (
         DataVizPage, DataVizPageRow, DataVizPageSection, DataVizPageTab,
@@ -1967,15 +2119,15 @@ def upsert_page(charts, owner):
     from dataviz.utils.page_publish import publish_page
 
     page, _ = DataVizPage.objects.update_or_create(
-        slug=PAGE_SPEC['slug'],
+        slug=spec['slug'],
         defaults={
-            'title': PAGE_SPEC['title'],
-            'description': PAGE_SPEC['description'],
-            'folder': PAGE_SPEC['folder'],
+            'title': spec['title'],
+            'description': spec['description'],
+            'folder': spec['folder'],
             'container_width': DataVizPage.CONTAINER_WIDE,
             'show_header': True,
             'owner': owner,
-            'page_filters': PAGE_SPEC['page_filters'],
+            'page_filters': spec['page_filters'],
             'status': DataVizPage.STATUS_ACTIVE,
         },
     )
@@ -1983,9 +2135,9 @@ def upsert_page(charts, owner):
         page.rows.all().delete()
         page.tabs.all().delete()
         tab_map = {}
-        for idx, name in enumerate(PAGE_SPEC['tabs']):
+        for idx, name in enumerate(spec.get('tabs') or []):
             tab_map[name] = DataVizPageTab.objects.create(page=page, name=name, position=idx)
-        for r_idx, row_spec in enumerate(PAGE_SPEC['rows']):
+        for r_idx, row_spec in enumerate(spec['rows']):
             row = DataVizPageRow.objects.create(
                 page=page, label=row_spec.get('label', ''),
                 position=r_idx, tab=tab_map.get(row_spec.get('tab')),
@@ -2004,7 +2156,7 @@ def upsert_page(charts, owner):
     return page
 
 
-def attach_to_menu(page):
+def attach_to_menu(pages):
     from users.models_pages import Page
 
     category, _ = Page.objects.update_or_create(
@@ -2018,18 +2170,43 @@ def attach_to_menu(page):
             'required_roles': [], 'is_public': False,
         },
     )
+    cte_category, _ = Page.objects.update_or_create(
+        slug='cte',
+        defaults={
+            'name': 'CTE',
+            'app_reference': 'college-career-readiness',
+            'description': 'CTE participation and completion dashboards',
+            'url_path': '', 'status': 'active', 'is_menu_category': True,
+            'show_in_menu': True, 'parent_page': category, 'menu_order': 0,
+            'required_roles': [], 'is_public': False,
+        },
+    )
     # Nest the existing CCGI category under College & Career Readiness.
     for child in Page.objects.filter(slug='ccgi'):
         child.parent_page = category
         child.menu_order = 1
         child.save(update_fields=['parent_page', 'menu_order', 'updated_at'])
-    if page.linked_site_page_id:
-        site = Page.objects.get(pk=page.linked_site_page_id)
-        site.parent_page = category
-        site.menu_order = 0
-        site.show_in_menu = True
-        site.save(update_fields=['parent_page', 'menu_order', 'show_in_menu', 'updated_at'])
-    print('  menu: College & Career Readiness -> CTE Pathways, CCGI')
+    for order, page in enumerate(pages):
+        if page.linked_site_page_id:
+            site = Page.objects.get(pk=page.linked_site_page_id)
+            site.parent_page = cte_category
+            site.menu_order = order
+            site.show_in_menu = True
+            site.save(update_fields=['parent_page', 'menu_order', 'show_in_menu', 'updated_at'])
+    titles = ', '.join(p.title for p in pages)
+    print(f'  menu: College & Career Readiness -> CTE ({titles}), CCGI')
+
+
+def cleanup_legacy_page():
+    from dataviz.models import DataVizPage
+    from users.models_pages import Page
+
+    legacy = DataVizPage.objects.filter(slug=LEGACY_PAGE_SLUG).first()
+    if legacy is not None:
+        if legacy.linked_site_page_id:
+            Page.objects.filter(pk=legacy.linked_site_page_id).delete()
+        legacy.delete()
+        print(f'  legacy page removed: {LEGACY_PAGE_SLUG}')
 
 
 def qa_dataviz() -> int:
@@ -2068,10 +2245,13 @@ def qa_dataviz() -> int:
         cols = columns[spec['dataset']]
         refs = set(spec.get('drill_columns') or [])
         for key in ('x_col', 'y_col', 'stack_col', 'series_col', 'group_col',
-                    'st_row_col', 'st_col_col', 'st_value_col'):
+                    'st_row_col', 'st_col_col', 'st_value_col', 'sk_path_col'):
             val = spec['config'].get(key)
             if isinstance(val, str) and val.strip():
                 refs.update(p.strip() for p in val.split(',') if p.strip())
+        for col in spec['config'].get('sk_stage_cols') or []:
+            if isinstance(col, str) and col.strip():
+                refs.add(col.strip())
         missing = sorted(refs - cols)
         if missing:
             fail(f'{name}: unknown columns {missing}')
@@ -2084,13 +2264,19 @@ def qa_dataviz() -> int:
                     fail(f'{name}: drill map unknown columns {bad}')
 
     print('=== QA: page filters ===')
-    for f in PAGE_SPEC['page_filters']:
-        res = run_raw_sql(f['source_distinct_sql'])
-        if res.get('error'):
-            fail(f'filter {f["id"]}: {res["error"]}')
-        else:
-            vals = [r.get('v') for r in res.get('rows') or []]
-            print(f'  ok  filter {f["id"]}: {len(vals)} value(s) {vals[:6]}')
+    seen_filters = set()
+    for page_spec in PAGE_SPECS:
+        for f in page_spec['page_filters']:
+            key = (page_spec['slug'], f['id'])
+            if key in seen_filters:
+                continue
+            seen_filters.add(key)
+            res = run_raw_sql(f['source_distinct_sql'])
+            if res.get('error'):
+                fail(f'{page_spec["slug"]} filter {f["id"]}: {res["error"]}')
+            else:
+                vals = [r.get('v') for r in res.get('rows') or []]
+                print(f'  ok  {page_spec["slug"]} filter {f["id"]}: {len(vals)} value(s) {vals[:6]}')
 
     print('=== QA: completion status ===')
     res = run_raw_sql(f"""
@@ -2165,10 +2351,11 @@ def main():
         spec['name']: upsert_chart(spec, datasets, owner)
         for spec in _prepare_charts(years, years)
     }
-    page = upsert_page(charts, owner)
+    pages = [upsert_page(spec, charts, owner) for spec in PAGE_SPECS]
+    cleanup_legacy_page()
     cleanup_stale_charts(charts.keys())
-    attach_to_menu(page)
-    print('CTE Pathways page ready.')
+    attach_to_menu(pages)
+    print('CTE Participation and Completion pages ready.')
 
 
 if __name__ == '__main__':

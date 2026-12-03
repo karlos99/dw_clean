@@ -495,6 +495,50 @@ def section_detail_api(request, section_id):
     return JsonResponse({'error': 'Method not allowed'}, status=405)
 
 
+def _fallback_filter_values(page, col: str) -> list | None:
+    """Resolve distinct filter values from page datasets or current_student when source_table lacks col."""
+    from dataviz.models import DataVizPageSection, Dataset, SavedChart
+    from dataviz.utils.data_loader import run_raw_sql
+    from clickhouse_utils.executor import QueryExecutor
+
+    if not col or not col.replace('_', '').isalnum():
+        return None
+
+    ds_ids = list(
+        DataVizPageSection.objects.filter(
+            page=page,
+            chart__source_type=SavedChart.SOURCE_DATASET,
+            chart__source_id__isnull=False,
+        ).values_list('chart__source_id', flat=True).distinct()
+    )
+    for ds in Dataset.objects.filter(pk__in=ds_ids):
+        cols = ds.columns or []
+        if col in cols and (ds.source_sql or '').strip():
+            sql = (
+                f'SELECT DISTINCT "{col}" AS v '
+                f'FROM ({ds.source_sql.strip().rstrip(";")}) _pf_q '
+                f'WHERE "{col}" IS NOT NULL ORDER BY v LIMIT 500'
+            )
+            res = run_raw_sql(sql)
+            if not res.get('error'):
+                return [
+                    r['v'] for r in (res.get('rows') or [])
+                    if str(r.get('v') if r.get('v') is not None else '').strip()
+                ]
+
+    if col in {'gender', 'race', 'ell', 'sed', 'sped', 'grade', 'school', 'foster', 'homeless'}:
+        try:
+            with QueryExecutor(analytics=True).cursor() as cursor:
+                cursor.execute(
+                    f'SELECT DISTINCT r.{col} AS v FROM current_student AS r '
+                    f"WHERE trim(toString(r.{col})) != '' ORDER BY v"
+                )
+                return [row[0] for row in cursor.fetchall()]
+        except Exception:
+            return None
+    return None
+
+
 @login_required
 def page_filter_options_api(request, slug, filter_id):
     """
@@ -570,7 +614,12 @@ def page_filter_options_api(request, slug, filter_id):
                 values = [row[0] for row in cursor.fetchall()]
             cache.set(cache_key, values, 14400)
         except Exception as exc:
-            return JsonResponse({'error': str(exc)}, status=500)
+            fallback = None if source_distinct_sql else _fallback_filter_values(page, col)
+            if fallback is not None:
+                values = fallback
+                cache.set(cache_key, values, 14400)
+            else:
+                return JsonResponse({'error': str(exc)}, status=500)
 
     if request.headers.get('HX-Request'):
         return render(request, 'dataviz/partials/page_filter_options.html', {
