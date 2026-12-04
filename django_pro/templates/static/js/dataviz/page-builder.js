@@ -178,7 +178,7 @@ function pageBuilder() {
       this.loadFilterColumns();
       this.filters.forEach(f => {
         if (f.source_col) {
-          this.loadFilterOptions(f.source_col);
+          this.loadFilterOptions(f);
         }
       });
     },
@@ -441,6 +441,12 @@ function pageBuilder() {
       return this.pageId;
     },
 
+    pageFilterKey(f) {
+      return f.source_dataset_id
+        ? `ds${f.source_dataset_id}__${f.source_col}`
+        : f.source_col;
+    },
+
     _collectFilters() {
       if (!this.filtersEnabled) return [];
       return this.filters
@@ -448,7 +454,9 @@ function pageBuilder() {
         .map(f => ({
           id: f.id, label: f.label,
           source_col: f.source_col,
-          source_table: f.source_table || 'current_student',
+          source_table: f.source_table || (f.source_dataset_id ? '' : 'current_student'),
+          source_dataset_id: f.source_dataset_id || null,
+          source_dataset_name: f.source_dataset_name || '',
           widget: f.widget || 'select',
           default_val: f.default_val || '',
           hidden: !!f.hidden,
@@ -459,9 +467,13 @@ function pageBuilder() {
       if (!this.filtersEnabled) return '';
       const params = new URLSearchParams();
       for (const f of this.filters) {
-        const val = typeof f.default_val === 'string' ? f.default_val.trim() : (f.default_val || '');
-        if (val) {
-          params.append('pf_' + f.source_col, val);
+        const raw = typeof f.default_val === 'string' ? f.default_val.trim() : (f.default_val || '');
+        if (!raw) continue;
+        const values = f.widget === 'multi'
+          ? String(raw).split(',').map(v => v.trim()).filter(Boolean)
+          : [raw];
+        for (const val of values) {
+          params.append('pf_' + this.pageFilterKey(f), val);
         }
       }
       return params.toString();
@@ -1222,7 +1234,10 @@ function pageBuilder() {
     /* ── Filters ────────────────────────────────────────────────── */
     async loadFilterColumns() {
       try {
-        const res = await fetch(_FILTER_COLS_URL, { credentials: 'same-origin' });
+        const url = this.pageId
+          ? _FILTER_COLS_URL + '?page_id=' + encodeURIComponent(this.pageId)
+          : _FILTER_COLS_URL;
+        const res = await fetch(url, { credentials: 'same-origin' });
         const data = await res.json();
         this.filterCategories = data.categories || [];
       } catch (e) {
@@ -1230,48 +1245,74 @@ function pageBuilder() {
       }
     },
 
-    async loadFilterOptions(colKey) {
-      if (this.filterOptionsMap[colKey]) return; // already loaded
+    async loadFilterOptions(filter) {
+      if (!filter || !filter.source_col) return;
+      const cacheKey = filter.id || this.pageFilterKey(filter);
+      if (this.filterOptionsMap[cacheKey]) return; // already loaded
       try {
-        const r = await fetch('/dataviz/api/columns/filter-options/', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': _CSRF },
-          body: JSON.stringify({ columns: [colKey] }),
-        });
-        const data = await r.json();
-        if (data.filter_options && data.filter_options[colKey]) {
-          this.filterOptionsMap[colKey] = data.filter_options[colKey];
+        let options = [];
+        if (filter.source_dataset_id) {
+          const r = await fetch(`/dataviz/api/datasets/${filter.source_dataset_id}/filter-options/`, {
+            credentials: 'same-origin',
+          });
+          const data = await r.json();
+          options = (data.filter_options || {})[filter.source_col] || [];
+        } else {
+          const r = await fetch('/dataviz/api/columns/filter-options/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': _CSRF },
+            body: JSON.stringify({ columns: [filter.source_col] }),
+          });
+          const data = await r.json();
+          options = (data.filter_options && data.filter_options[filter.source_col]) || [];
         }
+        this.filterOptionsMap[cacheKey] = options;
       } catch (e) {
-        console.warn('Failed to load filter options for ' + colKey, e);
+        console.warn('Failed to load filter options for ' + filter.source_col, e);
       }
     },
 
-    isFilterSelected(colKey) {
-      return this.filters.some(f => f.source_col === colKey);
+    filterOptionsFor(filter) {
+      if (!filter) return [];
+      return this.filterOptionsMap[filter.id || this.pageFilterKey(filter)] || [];
+    },
+
+    isFilterSelected(col) {
+      return this.filters.some(f =>
+        f.source_col === col.key &&
+        (f.source_dataset_id || null) === (col.dataset_id || null)
+      );
     },
 
     toggleFilter(col) {
-      const idx = this.filters.findIndex(f => f.source_col === col.key);
+      const idx = this.filters.findIndex(f =>
+        f.source_col === col.key &&
+        (f.source_dataset_id || null) === (col.dataset_id || null)
+      );
       const isHidden = this.filterModalMode === 'page';
       if (idx >= 0) {
         if (this.filters[idx].hidden === isHidden) {
           this.filters.splice(idx, 1);
         } else {
           this.filters[idx].hidden = isHidden;
-          this.loadFilterOptions(col.key);
+          this.loadFilterOptions(this.filters[idx]);
         }
       } else {
+        const id = col.dataset_id
+          ? 'filter_' + this.pageFilterKey({ source_col: col.key, source_dataset_id: col.dataset_id })
+          : 'filter_' + col.key;
         this.filters.push({
-          id: 'filter_' + col.key,
+          id,
           label: col.label,
           source_col: col.key,
-          source_table: 'current_student',
+          source_table: col.dataset_id ? '' : 'current_student',
+          source_dataset_id: col.dataset_id || null,
+          source_dataset_name: col.dataset_name || '',
           widget: 'select',
           default_val: '',
           hidden: isHidden,
         });
-        this.loadFilterOptions(col.key);
+        this.loadFilterOptions(this.filters[this.filters.length - 1]);
       }
       this.autoSave();
     },

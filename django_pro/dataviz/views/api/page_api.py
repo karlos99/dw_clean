@@ -8,7 +8,10 @@ from django.shortcuts import get_object_or_404, render
 from django.utils.text import slugify
 from django.views.decorators.http import require_GET
 
-from dataviz.models import Dashboard, DataVizPage, DataVizPageSection, DataVizPageRow, DataVizPageTab, DataVizPageFolder, SavedChart
+from dataviz.models import (
+    Dashboard, DashboardChart, Dataset, DataVizPage, DataVizPageSection,
+    DataVizPageRow, DataVizPageTab, DataVizPageFolder, SavedChart,
+)
 from dataviz.utils.page_publish import (
     publish_page, unpublish_page, validate_page_slug, normalize_page_folder,
     all_page_folder_paths, rewrite_folder_prefix, delete_folder_and_pages,
@@ -495,36 +498,41 @@ def section_detail_api(request, section_id):
     return JsonResponse({'error': 'Method not allowed'}, status=405)
 
 
-def _fallback_filter_values(page, col: str) -> list | None:
+def _page_dataset_ids(page):
+    """Dataset ids referenced by charts placed on *page* (incl. dashboard slots)."""
+    ds_ids = set(
+        DataVizPageSection.objects.filter(
+            page=page,
+            chart__source_type=SavedChart.SOURCE_DATASET,
+            chart__source_id__isnull=False,
+        ).values_list('chart__source_id', flat=True)
+    )
+    ds_ids.update(
+        DashboardChart.objects.filter(
+            dashboard__page_sections__page=page,
+            chart__source_type=SavedChart.SOURCE_DATASET,
+            chart__source_id__isnull=False,
+        ).values_list('chart__source_id', flat=True)
+    )
+    return ds_ids
+
+
+def _fallback_filter_values(page, col: str, user=None) -> list | None:
     """Resolve distinct filter values from page datasets or current_student when source_table lacks col."""
-    from dataviz.models import DataVizPageSection, Dataset, SavedChart
-    from dataviz.utils.data_loader import run_raw_sql
+    from dataviz.utils.compiler import build_dataset_col_index
+    from dataviz.views.dataset_views import compute_dataset_filter_options
     from clickhouse_utils.executor import QueryExecutor
 
     if not col or not col.replace('_', '').isalnum():
         return None
 
-    ds_ids = list(
-        DataVizPageSection.objects.filter(
-            page=page,
-            chart__source_type=SavedChart.SOURCE_DATASET,
-            chart__source_id__isnull=False,
-        ).values_list('chart__source_id', flat=True).distinct()
-    )
-    for ds in Dataset.objects.filter(pk__in=ds_ids):
-        cols = ds.columns or []
-        if col in cols and (ds.source_sql or '').strip():
-            sql = (
-                f'SELECT DISTINCT "{col}" AS v '
-                f'FROM ({ds.source_sql.strip().rstrip(";")}) _pf_q '
-                f'WHERE "{col}" IS NOT NULL ORDER BY v LIMIT 500'
-            )
-            res = run_raw_sql(sql)
-            if not res.get('error'):
-                return [
-                    r['v'] for r in (res.get('rows') or [])
-                    if str(r.get('v') if r.get('v') is not None else '').strip()
-                ]
+    for ds in Dataset.objects.filter(pk__in=_page_dataset_ids(page)):
+        if col not in build_dataset_col_index(ds):
+            continue
+        options = compute_dataset_filter_options(ds, user=user)
+        values = (options.get('filter_options') or {}).get(col)
+        if values:
+            return values
 
     if col in {'gender', 'race', 'ell', 'sed', 'sped', 'grade', 'school', 'foster', 'homeless'}:
         try:
@@ -559,6 +567,28 @@ def page_filter_options_api(request, slug, filter_id):
 
     table = filter_def.get('source_table', '') or 'current_student'
     col   = filter_def.get('source_col', '')
+    dataset_id = filter_def.get('source_dataset_id')
+
+    if dataset_id:
+        ds = Dataset.objects.filter(pk=dataset_id).first()
+        if not ds:
+            return JsonResponse({'values': []})
+        from dataviz.views.dataset_views import compute_dataset_filter_options
+
+        import hashlib
+        updated_ts = int(ds.updated_at.timestamp()) if ds.updated_at else 0
+        cache_key = f"dv_page_filter_ds:{ds.pk}:{updated_ts}:{col}:{slug}:{filter_id}"
+        values = cache.get(cache_key)
+        if values is None:
+            options = compute_dataset_filter_options(ds, user=request.user)
+            values = (options.get('filter_options') or {}).get(col, [])
+            cache.set(cache_key, values, 14400)
+        if request.headers.get('HX-Request'):
+            return render(request, 'dataviz/partials/page_filter_options.html', {
+                'filter_def': filter_def, 'values': values,
+            })
+        return JsonResponse({'values': values})
+
     source_distinct_sql = (filter_def.get('source_distinct_sql') or '').strip()
     source_where = (filter_def.get('source_where') or '').strip()
     if not col and not source_distinct_sql:
@@ -614,7 +644,7 @@ def page_filter_options_api(request, slug, filter_id):
                 values = [row[0] for row in cursor.fetchall()]
             cache.set(cache_key, values, 14400)
         except Exception as exc:
-            fallback = None if source_distinct_sql else _fallback_filter_values(page, col)
+            fallback = None if source_distinct_sql else _fallback_filter_values(page, col, request.user)
             if fallback is not None:
                 values = fallback
                 cache.set(cache_key, values, 14400)
@@ -631,8 +661,14 @@ def page_filter_options_api(request, slug, filter_id):
 @login_required
 @require_GET
 def page_filter_columns_api(request):
-    """Return available filter columns (from data explorer) grouped by category."""
+    """Return available filter columns grouped by category.
+
+    Standard data-explorer columns are always listed. When ``?page_id=<id>``
+    is supplied, columns from custom datasets used by charts on that page are
+    added as one category per dataset.
+    """
     from dataexploration.constants import COLUMN_DEFINITIONS, COLUMN_CATEGORIES
+    from dataviz.utils.compiler import generate_column_aliases
 
     if not is_project_admin(request.user):
         return FORBIDDEN
@@ -644,6 +680,33 @@ def page_filter_columns_api(request):
             label = COLUMN_DEFINITIONS.get(col_key, col_key)
             cols.append({'key': col_key, 'label': label})
         categories.append({'key': cat_key, 'title': cat['title'], 'columns': cols})
+
+    page_id = request.GET.get('page_id')
+    if page_id and str(page_id).isdigit():
+        page = DataVizPage.objects.filter(pk=page_id).first()
+        if page:
+            _SKIP = frozenset({'ssid', 'student_id', 'stu_annual_key', 'student_name'})
+            for ds in Dataset.objects.filter(pk__in=_page_dataset_ids(page)).order_by('name'):
+                mappings = ds.column_mappings or generate_column_aliases(ds.columns or [], {})
+                seen = set()
+                cols = []
+                for sql_col in (ds.columns or []):
+                    alias = mappings.get(sql_col, sql_col.split('.')[-1])
+                    if not alias or alias in _SKIP or alias in seen:
+                        continue
+                    seen.add(alias)
+                    cols.append({
+                        'key': alias,
+                        'label': alias,
+                        'dataset_id': ds.pk,
+                        'dataset_name': ds.name,
+                    })
+                if cols:
+                    categories.append({
+                        'key': f'dataset_{ds.pk}',
+                        'title': f'Dataset: {ds.name}',
+                        'columns': cols,
+                    })
 
     return JsonResponse({'categories': categories})
 

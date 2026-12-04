@@ -6633,3 +6633,130 @@ class DataVizFilterBuilderMarkupTests(SimpleTestCase):
         for hook in ('data-filter-select-all', 'data-filter-clear', '_updateFilterValState'):
             self.assertIn(hook, script)
 
+
+
+class PageDatasetFilterTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='dsfilteradmin', password='password', is_superuser=True,
+        )
+        self.dataset = Dataset.objects.create(
+            name='Custom Dataset',
+            owner=self.user,
+            source_type=Dataset.SOURCE_SQL,
+            source_sql='SELECT 1 AS grade_label, 2 AS student_name',
+            columns=['grade_label', 'student_name'],
+            column_mappings={'grade_label': 'grade_label', 'student_name': 'student_name'},
+        )
+        self.chart = SavedChart.objects.create(
+            name='Dataset Chart',
+            chart_type='bar',
+            source_type=SavedChart.SOURCE_DATASET,
+            source_id=self.dataset.pk,
+            config={'x_col': 'grade_label'},
+            owner=self.user,
+        )
+        self.page = DataVizPage.objects.create(
+            title='Dataset Filter Page',
+            slug='dataset-filter-page',
+            owner=self.user,
+            page_filters=[{
+                'id': f'filter_ds{self.dataset.pk}__grade_label',
+                'label': 'Grade',
+                'source_col': 'grade_label',
+                'source_dataset_id': self.dataset.pk,
+                'widget': 'select',
+                'default_val': 'A',
+                'hidden': True,
+            }],
+        )
+        row = DataVizPageRow.objects.create(page=self.page, label='Row', position=0)
+        DataVizPageSection.objects.create(
+            page=self.page, row=row, element_type=DataVizPageSection.TYPE_CHART,
+            chart=self.chart, position=0,
+        )
+
+    def test_filter_columns_include_datasets_used_on_page_only(self):
+        unused = Dataset.objects.create(
+            name='Unused Dataset', owner=self.user, source_type=Dataset.SOURCE_SQL,
+            source_sql='SELECT 1 AS x', columns=['x'], column_mappings={'x': 'x'},
+        )
+        from django.test import RequestFactory
+        from dataviz.views.api.page_api import page_filter_columns_api
+
+        request = RequestFactory().get(
+            f'/dataviz/api/pages/filter-columns/?page_id={self.page.pk}'
+        )
+        request.user = self.user
+        resp = page_filter_columns_api(request)
+        self.assertEqual(resp.status_code, 200)
+        categories = {c['key']: c for c in json.loads(resp.content)['categories']}
+
+        ds_category = categories[f'dataset_{self.dataset.pk}']
+        keys = [c['key'] for c in ds_category['columns']]
+        self.assertIn('grade_label', keys)
+        self.assertNotIn('student_name', keys)
+        self.assertEqual(ds_category['columns'][0]['dataset_id'], self.dataset.pk)
+        self.assertNotIn(f'dataset_{unused.pk}', categories)
+
+    def test_default_filters_namespace_dataset_keys(self):
+        from dataviz.views.page_views import resolve_page_default_filters
+
+        tags, hidden_cols, pf_filters = resolve_page_default_filters(self.page)
+        key = f'ds{self.dataset.pk}__grade_label'
+        self.assertEqual(hidden_cols, [key])
+        self.assertEqual(pf_filters, {key: 'A'})
+        self.assertEqual(tags[0]['col'], key)
+
+    def test_resolve_page_filters_targets_matching_dataset(self):
+        from dataviz.utils.page_filters import resolve_page_filters_for_chart
+
+        chart = SimpleNamespace(source_type='dataset', source_id=self.dataset.pk)
+        resolved = resolve_page_filters_for_chart({
+            'school': 'Lincoln',
+            f'ds{self.dataset.pk}__grade_label': 'A',
+            'ds999__grade_label': 'B',
+        }, chart)
+
+        self.assertEqual(resolved['school'], 'Lincoln')
+        self.assertEqual(resolved['grade_label'], 'A')
+
+        overridden = resolve_page_filters_for_chart({
+            'grade_label': 'A',
+            f'ds{self.dataset.pk}__grade_label': 'B',
+        }, chart)
+        self.assertEqual(overridden['grade_label'], 'B')
+
+    def test_extract_page_filters_resolves_dataset_scope(self):
+        from django.http import QueryDict
+        from dataviz.utils.drill_through import extract_page_filters
+
+        chart = SimpleNamespace(
+            source_type='dataset', source_id=self.dataset.pk, config={},
+        )
+        params = QueryDict(
+            f'pf_school=Lincoln&pf_ds{self.dataset.pk}__grade_label=A&pf_ds999__grade_label=B'
+        )
+        filters = extract_page_filters(chart, params)
+
+        self.assertEqual(filters['school'], 'Lincoln')
+        self.assertEqual(filters['grade_label'], 'A')
+        self.assertEqual(set(filters), {'school', 'grade_label'})
+
+    @patch('django.core.cache.cache.set')
+    @patch('django.core.cache.cache.get', return_value=None)
+    @patch('dataviz.views.dataset_views.compute_dataset_filter_options')
+    def test_page_filter_options_uses_dataset_values(self, mock_compute, _cache_get, _cache_set):
+        from django.test import RequestFactory
+        from dataviz.views.api.page_api import page_filter_options_api
+
+        mock_compute.return_value = {'filter_options': {'grade_label': ['A', 'B']}}
+        request = RequestFactory().get('/dataviz/api/pages/dataset-filter-page/filters/x/')
+        request.user = self.user
+
+        response = page_filter_options_api(
+            request, self.page.slug, f'filter_ds{self.dataset.pk}__grade_label',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {'values': ['A', 'B']})

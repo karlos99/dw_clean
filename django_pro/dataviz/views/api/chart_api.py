@@ -17,6 +17,7 @@ from django.views.decorators.http import require_POST, require_GET
 
 from dataviz.models import SavedChart
 from dataviz.utils.chart_builder import build_option
+from dataviz.utils.page_filters import resolve_page_filters_for_chart
 from clickhouse_utils.timing import timed_fn
 
 from ..mixins import is_project_admin, FORBIDDEN
@@ -2568,6 +2569,8 @@ def _render_saved_chart(chart_id, pf_filters: dict, drill_source='', drill_sourc
             school_id=school_id,
         )
     )
+    # Resolve dataset-scoped page filters (pf_ds<id>__<col>) for this chart only.
+    pf_for_chart = resolve_page_filters_for_chart(pf_filters, chart)
     embed_suffix = 'e' if is_embed else 's'
     filter_cfg_hash = hashlib.md5(json.dumps({
         'source_filters': chart.source_filters or {},
@@ -2646,7 +2649,7 @@ def _render_saved_chart(chart_id, pf_filters: dict, drill_source='', drill_sourc
                     if c not in selected_columns:
                         selected_columns.append(c)
                 merged_filters = _merge_page_filters(
-                    chart.source_filters, pf_filters, chart_cfg,
+                    chart.source_filters, pf_for_chart, chart_cfg,
                 )
                 result = run_column_query(
                     selected_columns, merged_filters,
@@ -2672,7 +2675,7 @@ def _render_saved_chart(chart_id, pf_filters: dict, drill_source='', drill_sourc
                     # so schema changes automatically bust stale cached rows.
                     col_mappings = ds.column_mappings or generate_column_aliases(ds.columns or [], {})
                     raw_filters = _merge_page_filters(
-                        chart.source_filters, pf_filters, chart_cfg,
+                        chart.source_filters, pf_for_chart, chart_cfg,
                     )
                     limit_val = _parse_chart_row_limit(chart_cfg)
                     one_per_sak = bool(chart_cfg.get('one_row_per_stu_annual_key'))
@@ -2822,7 +2825,7 @@ def _render_saved_chart(chart_id, pf_filters: dict, drill_source='', drill_sourc
 
             else:
                 merged_filters = _merge_page_filters(
-                    chart.source_filters, pf_filters, chart_cfg,
+                    chart.source_filters, pf_for_chart, chart_cfg,
                 )
                 user = getattr(request, 'user', None)
                 extra_cols = _chart_extra_query_columns(chart_cfg)

@@ -9,6 +9,7 @@ from dataviz.utils.page_publish import (
     build_page_tree, folder_path_from_url, collect_folder_paths, all_page_folder_paths,
     folder_contents_q,
 )
+from dataviz.utils.page_filters import page_filter_key
 
 from .mixins import ProjectAdminMixin, is_project_admin
 
@@ -165,11 +166,12 @@ def resolve_page_default_filters(dv_page) -> tuple[list[dict], list[str], dict]:
 
     for f in (dv_page.page_filters or []):
         default_val = (f.get('default_val') or '').strip()
+        col = f.get('source_col', '')
+        key = page_filter_key(col, f.get('source_dataset_id'))
         if f.get('hidden'):
-            hidden_filter_cols.append(f.get('source_col', ''))
+            hidden_filter_cols.append(key)
         if not default_val:
             continue
-        col = f.get('source_col', '')
         if not col:
             continue
         label = f.get('label', '')
@@ -182,13 +184,13 @@ def resolve_page_default_filters(dv_page) -> tuple[list[dict], list[str], dict]:
             v = _resolve_page_filter_default(v)
             if not v:
                 continue
-            default_filter_tags.append({'col': col, 'label': label, 'value': v, 'hidden': is_hidden})
-            if col not in default_pf_filters:
-                default_pf_filters[col] = v
-            elif isinstance(default_pf_filters[col], list):
-                default_pf_filters[col].append(v)
+            default_filter_tags.append({'col': key, 'label': label, 'value': v, 'hidden': is_hidden})
+            if key not in default_pf_filters:
+                default_pf_filters[key] = v
+            elif isinstance(default_pf_filters[key], list):
+                default_pf_filters[key].append(v)
             else:
-                default_pf_filters[col] = [default_pf_filters[col], v]
+                default_pf_filters[key] = [default_pf_filters[key], v]
 
     return default_filter_tags, hidden_filter_cols, default_pf_filters
 
@@ -275,8 +277,17 @@ def page_view(request, slug):
         all_sections.extend(row_obj.sections.all())
     all_sections.extend(orphan_sections)
 
-    # Available filter columns on this page (for cross-page filter matching in JS)
+    # Available filter columns on this page. Source columns are used for chart
+    # dependency matching; keys include the dataset scope for query params/UI.
     page_filter_cols = sorted(set(f.get('source_col', '') for f in dv_page.page_filters if f.get('source_col')))
+    page_filter_keys = sorted(set(
+        page_filter_key(f.get('source_col', ''), f.get('source_dataset_id'))
+        for f in dv_page.page_filters if f.get('source_col')
+    ))
+    page_filter_defs = [
+        {**f, 'key': page_filter_key(f.get('source_col', ''), f.get('source_dataset_id'))}
+        for f in dv_page.page_filters
+    ]
 
     # Attach filter cols via a flat dict keyed by section.id (Django templates
     # reject attribute names starting with underscore).
@@ -325,8 +336,9 @@ def page_view(request, slug):
         'default_qs':   default_qs,
         'has_visible_filters': has_visible_filters,
         'has_hidden_filters': has_hidden_filters,
+        'page_filter_defs': page_filter_defs,
         'page_filter_cols': page_filter_cols,
-        'page_filter_cols_json': json.dumps(page_filter_cols),
+        'page_filter_cols_json': json.dumps(page_filter_keys),
         'section_filter_cols_map': section_filter_cols_map,
         'active_school_id': active_school.state_id if active_school else '',
         'active_school_name': active_school.school_name if active_school else '',

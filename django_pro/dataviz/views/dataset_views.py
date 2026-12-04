@@ -627,20 +627,13 @@ def api_column_unique_values(request):
         return JsonResponse({'values': [], 'error': str(e)}, status=500)
 
 
-@login_required
-@require_GET
-def dataset_filter_options_api(request, dataset_id):
+def compute_dataset_filter_options(ds, user=None, current_filters=None):
     """Return filter options ({column: [values], labels: {column: label}}) for a dataset.
 
     Compiles and runs the dataset SQL (with any active current_filters applied)
     and extracts distinct values per aliased column from the result rows.
     This correctly handles JSONB columns and respects dataset joins/filters.
-    Accepts ?current_filters=<JSON> to scope values by active filters (cascading).
     """
-    if not is_project_admin(request.user):
-        return FORBIDDEN
-
-    from django.shortcuts import get_object_or_404 as g4
     from django.core.cache import cache
     import hashlib
     from dataviz.utils.compiler import (
@@ -648,29 +641,21 @@ def dataset_filter_options_api(request, dataset_id):
         apply_column_aliases, generate_column_aliases,
     )
     from dataviz.utils.status_filter import prepare_interactive_filters
-    ds = g4(Dataset, pk=dataset_id)
 
     if getattr(ds, 'source_type', Dataset.SOURCE_VISUAL) == Dataset.SOURCE_SQL:
         col_mappings = ds.column_mappings or generate_column_aliases(ds.columns or [], {})
         res = execute_sql_dataset(ds.source_sql or '', limit=500)
         if res.get('error'):
-            return JsonResponse({'filter_options': {}, 'filter_labels': col_mappings, 'options': {}, 'labels': col_mappings, 'error': res['error']}, status=400)
+            return {'filter_options': {}, 'filter_labels': col_mappings, 'options': {}, 'labels': col_mappings, 'error': res['error']}
         rows = res.get('rows') or []
         options = {}
         for col in (ds.columns or res.get('columns') or []):
             vals = sorted({str(r.get(col)).strip() for r in rows if r.get(col) not in (None, '')})
             if vals:
                 options[col_mappings.get(col, col)] = vals[:200]
-        return JsonResponse({'filter_options': options, 'filter_labels': col_mappings, 'options': options, 'labels': col_mappings})
+        return {'filter_options': options, 'filter_labels': col_mappings, 'options': options, 'labels': col_mappings}
 
-    current_filters_raw = request.GET.get('current_filters', '')
-    current_filters = {}
-    if current_filters_raw:
-        try:
-            current_filters = json.loads(current_filters_raw)
-        except (json.JSONDecodeError, ValueError):
-            pass
-
+    current_filters = current_filters or {}
     active_tables = {ds.base_table} | {j['table'] for j in (ds.joins or []) if j.get('table')}
     resolved_filters, status_val = prepare_interactive_filters(current_filters, ds, active_tables)
 
@@ -683,7 +668,7 @@ def dataset_filter_options_api(request, dataset_id):
     except Exception:
         cached = None
     if cached is not None:
-        return JsonResponse(cached)
+        return cached
 
     try:
         col_mappings = ds.column_mappings or generate_column_aliases(ds.columns or [], {})
@@ -714,7 +699,7 @@ def dataset_filter_options_api(request, dataset_id):
             for group_key, cols in filter_groups.items():
                 _, _, sample_col_filters = cols[0]
                 sql, params = compile_dataset_to_sql(
-                    ds, user=request.user, interactive_filters=sample_col_filters,
+                    ds, user=user, interactive_filters=sample_col_filters,
                     limit=1, status_filter=status_val,
                 )
                 sql_base = sql.rsplit(' LIMIT ', 1)[0]
@@ -853,10 +838,33 @@ def dataset_filter_options_api(request, dataset_id):
             cache.set(cache_key, result, 300)
         except Exception:
             pass
-        return JsonResponse(result)
+        return result
     except Exception:
         logger.exception("Error computing dataset filter options")
-        return JsonResponse({'filter_options': {}, 'filter_labels': {}})
+        return {'filter_options': {}, 'filter_labels': {}}
+
+
+@login_required
+@require_GET
+def dataset_filter_options_api(request, dataset_id):
+    """Return filter options for a dataset; accepts ?current_filters=<JSON>."""
+    if not is_project_admin(request.user):
+        return FORBIDDEN
+
+    from django.shortcuts import get_object_or_404 as g4
+
+    ds = g4(Dataset, pk=dataset_id)
+    current_filters_raw = request.GET.get('current_filters', '')
+    current_filters = {}
+    if current_filters_raw:
+        try:
+            current_filters = json.loads(current_filters_raw)
+        except (json.JSONDecodeError, ValueError):
+            pass
+
+    result = compute_dataset_filter_options(ds, user=request.user, current_filters=current_filters)
+    status = 400 if result.get('error') else 200
+    return JsonResponse(result, status=status)
 
 
 # ── Legacy per-column endpoint (kept for backward compat) ────────────────────

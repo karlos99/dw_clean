@@ -307,7 +307,7 @@
                       <button @click="removeFilter(filters.indexOf(f))"
                               class="ml-2 text-slate-300 hover:text-red-500 transition-colors text-base leading-none flex-shrink-0">&times;</button>
                     </div>
-                    <div class="text-[9px] text-slate-400 font-mono truncate" x-text="f.source_col"></div>
+                    <div class="text-[9px] text-slate-400 font-mono truncate" x-text="f.source_dataset_name ? f.source_dataset_name + ' · ' + f.source_col : f.source_col"></div>
                     <div class="grid grid-cols-2 gap-1.5">
                       <div>
                         <div class="text-[9px] text-slate-500 mb-0.5 font-semibold">Widget</div>
@@ -326,7 +326,7 @@
                     </div>
                     <!-- Link to switch to Page filter -->
                     <div class="flex justify-end mt-1">
-                      <button @click="f.hidden = true; loadFilterOptions(f.source_col); autoSave()" class="text-[9px] text-blue-500 hover:underline">Make Hidden</button>
+                      <button @click="f.hidden = true; loadFilterOptions(f); autoSave()" class="text-[9px] text-blue-500 hover:underline">Make Hidden</button>
                     </div>
                   </div>
                 </template>
@@ -354,7 +354,7 @@
                       <button @click="removeFilter(filters.indexOf(f))"
                               class="ml-2 text-slate-300 hover:text-red-500 transition-colors text-base leading-none flex-shrink-0">&times;</button>
                     </div>
-                    <div class="text-[9px] text-slate-400 font-mono truncate" x-text="f.source_col"></div>
+                    <div class="text-[9px] text-slate-400 font-mono truncate" x-text="f.source_dataset_name ? f.source_dataset_name + ' · ' + f.source_col : f.source_col"></div>
                     <div class="grid grid-cols-2 gap-1.5">
                       <div>
                         <div class="text-[9px] text-slate-500 mb-0.5 font-semibold">Widget</div>
@@ -371,7 +371,7 @@
                           <select x-model="f.default_val" @change="autoSave()"
                                   class="w-full text-[10px] border border-slate-300 rounded px-1.5 py-1 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500">
                             <option value="">— Choose —</option>
-                            <template x-for="opt in (filterOptionsMap[f.source_col] || [])" :key="opt">
+                            <template x-for="opt in (filterOptionsFor(f) || [])" :key="opt">
                               <option :value="opt" x-text="opt" :selected="f.default_val === opt"></option>
                             </template>
                           </select>
@@ -383,7 +383,7 @@
                                  set selectedList(val) { f.default_val = val.join(','); autoSave(); }
                                }">
                             <div class="max-h-20 overflow-y-auto border border-slate-200 rounded p-1 bg-white space-y-0.5">
-                              <template x-for="opt in (filterOptionsMap[f.source_col] || [])" :key="opt">
+                              <template x-for="opt in (filterOptionsFor(f) || [])" :key="opt">
                                 <label class="flex items-center gap-1 cursor-pointer text-[9px] text-slate-700 hover:bg-slate-100 px-1 py-0.5 rounded select-none">
                                   <input type="checkbox" :value="opt" x-model="selectedList"
                                          class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-2.5 h-2.5">
@@ -823,9 +823,9 @@
             <div class="space-y-0.5">
               <template x-for="col in cat.columns" :key="col.key">
                 <label class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-blue-50 cursor-pointer transition-colors text-sm"
-                       :class="isFilterSelected(col.key) ? 'bg-blue-50 text-blue-700' : 'text-slate-700'">
+                       :class="isFilterSelected(col) ? 'bg-blue-50 text-blue-700' : 'text-slate-700'">
                   <input type="checkbox"
-                         :checked="isFilterSelected(col.key)"
+                         :checked="isFilterSelected(col)"
                          @change="toggleFilter(col)"
                          class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4 flex-shrink-0">
                   <div class="min-w-0">

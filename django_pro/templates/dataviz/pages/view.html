@@ -201,14 +201,14 @@
          x-cloak
          class="absolute left-0 top-full mt-1.5 z-50 w-80 sm:w-96 bg-white border border-slate-200/90 rounded-xl shadow-lg shadow-slate-900/5 overflow-hidden">
       <div class="max-h-[28rem] overflow-y-auto divide-y divide-slate-100">
-        {% for fdef in page.page_filters %}
+        {% for fdef in page_filter_defs %}
         {% if not fdef.hidden %}
         <div x-data="{ expanded: false, values: [], loading: false, loaded: false, loadError: false, search: '' }">
           <button type="button"
                   @click="expanded = !expanded; if (expanded && !loaded) { loadValues($el) }; if (expanded) { $nextTick(() => $refs.searchInput && $refs.searchInput.focus()) }"
                   class="w-full flex items-center justify-between px-3.5 py-2.5 text-left hover:bg-slate-50/80 transition"
                   data-filter-id="{{ fdef.id }}"
-                  data-filter-col="{{ fdef.source_col }}"
+                  data-filter-col="{{ fdef.key }}"
                   data-filter-label="{{ fdef.label }}"
                   data-filter-widget="{{ fdef.widget|default:'select' }}">
             <div class="flex items-center gap-2 min-w-0">
@@ -221,8 +221,8 @@
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <span class="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700"
-                    x-show="getFilterTagCount('{{ fdef.source_col }}') > 0"
-                    x-text="getFilterTagCount('{{ fdef.source_col }}') + ' selected'"></span>
+                    x-show="getFilterTagCount('{{ fdef.key }}') > 0"
+                    x-text="getFilterTagCount('{{ fdef.key }}') + ' selected'"></span>
             </div>
           </button>
 
@@ -245,35 +245,35 @@
             <div x-show="!loading" class="dv-filter-scroll space-y-0.5">
               <template x-for="val in filteredValues(values, search)" :key="val">
                 <label class="flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer text-xs transition"
-                       :class="isValueSelected('{{ fdef.source_col }}', val)
+                       :class="isValueSelected('{{ fdef.key }}', val)
                          ? 'bg-white text-slate-900 font-medium shadow-2xs ring-1 ring-slate-200/80'
                          : 'text-slate-600 hover:bg-white/80 hover:text-slate-900'">
                   {% if fdef.widget == 'multi' %}
                   <input type="checkbox"
                          :value="val"
-                         :checked="isValueSelected('{{ fdef.source_col }}', val)"
-                         @change="toggleValue('{{ fdef.source_col }}', '{{ fdef.label|escapejs }}', val, $event.target.checked, 'multi')"
+                         :checked="isValueSelected('{{ fdef.key }}', val)"
+                         @change="toggleValue('{{ fdef.key }}', '{{ fdef.label|escapejs }}', val, $event.target.checked, 'multi')"
                          class="sr-only">
                   <span class="w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition"
-                        :class="isValueSelected('{{ fdef.source_col }}', val)
+                        :class="isValueSelected('{{ fdef.key }}', val)
                           ? 'bg-slate-900 border-slate-900 text-white'
                           : 'border-slate-300 bg-white'">
-                    <svg x-show="isValueSelected('{{ fdef.source_col }}', val)" class="w-2.5 h-2.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                    <svg x-show="isValueSelected('{{ fdef.key }}', val)" class="w-2.5 h-2.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
                       <path d="M5 13l4 4L19 7"/>
                     </svg>
                   </span>
                   {% else %}
                   <input type="radio"
-                         :name="'pf_{{ fdef.source_col }}'"
+                         :name="'pf_{{ fdef.key }}'"
                          :value="val"
-                         :checked="isValueSelected('{{ fdef.source_col }}', val)"
-                         @change="toggleValue('{{ fdef.source_col }}', '{{ fdef.label|escapejs }}', val, true, 'select')"
+                         :checked="isValueSelected('{{ fdef.key }}', val)"
+                         @change="toggleValue('{{ fdef.key }}', '{{ fdef.label|escapejs }}', val, true, 'select')"
                          class="sr-only">
                   <span class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 transition"
-                        :class="isValueSelected('{{ fdef.source_col }}', val)
+                        :class="isValueSelected('{{ fdef.key }}', val)
                           ? 'border-slate-900'
                           : 'border-slate-300 bg-white'">
-                    <span x-show="isValueSelected('{{ fdef.source_col }}', val)" class="w-1.5 h-1.5 rounded-full bg-slate-900"></span>
+                    <span x-show="isValueSelected('{{ fdef.key }}', val)" class="w-1.5 h-1.5 rounded-full bg-slate-900"></span>
                   </span>
                   {% endif %}
                   <span class="truncate" x-text="val"></span>
@@ -285,11 +285,11 @@
                    class="text-xs text-slate-400 text-center py-2">No matching values</div>
             </div>
 
-            <div x-show="!loading && (values.length > 0 && ('{{ fdef.widget|default:'select' }}' === 'multi' || getFilterTagCount('{{ fdef.source_col }}') > 0))"
+            <div x-show="!loading && (values.length > 0 && ('{{ fdef.widget|default:'select' }}' === 'multi' || getFilterTagCount('{{ fdef.key }}') > 0))"
                  class="flex items-center justify-between pt-2 mt-1.5 border-t border-slate-200/70 text-[11px]">
               {% if fdef.widget == 'multi' %}
               <button type="button"
-                      @click="selectAllForFilter('{{ fdef.source_col }}', '{{ fdef.label|escapejs }}', filteredValues(values, search))"
+                      @click="selectAllForFilter('{{ fdef.key }}', '{{ fdef.label|escapejs }}', filteredValues(values, search))"
                       class="font-medium text-slate-600 hover:text-slate-900 transition">
                 Select all
               </button>
@@ -297,8 +297,8 @@
               <span></span>
               {% endif %}
               <button type="button"
-                      x-show="getFilterTagCount('{{ fdef.source_col }}') > 0"
-                      @click="clearFilter('{{ fdef.source_col }}')"
+                      x-show="getFilterTagCount('{{ fdef.key }}') > 0"
+                      @click="clearFilter('{{ fdef.key }}')"
                       class="font-medium text-slate-400 hover:text-red-600 transition">
                 Clear
               </button>
@@ -709,6 +709,11 @@
     return panel.dataset.tabContent === tabId;
   }
 
+  function _filterSourceCol(key) {
+    const match = String(key || '').match(/^ds\d+__(.+)$/);
+    return match ? match[1] : key;
+  }
+
   function _isPageLevelFilterChange(affectedCols) {
     return Array.isArray(affectedCols)
       && affectedCols.some(col => _PAGE_FILTER_COLS.includes(col));
@@ -719,8 +724,8 @@
     const declared = String(el.dataset.filterCols || '')
       .split(',').map(value => value.trim()).filter(Boolean);
     if (!declared.length) return true;
-    const normalized = new Set(declared.map(value => value.split('.').pop()));
-    return affectedCols.some(col => normalized.has(String(col).split('.').pop()));
+    const normalized = new Set(declared.map(value => _filterSourceCol(value.split('.').pop())));
+    return affectedCols.some(col => normalized.has(_filterSourceCol(String(col).split('.').pop())));
   }
 
   let _pageChartRefreshTimer = null;

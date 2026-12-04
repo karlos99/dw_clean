@@ -10,6 +10,7 @@ from django.core.cache import cache
 
 from clickhouse_utils.timing import timed_fn
 from .data_loader import run_saved_query, run_raw_sql, run_column_query, enrich_drill_rows
+from .page_filters import resolve_page_filters_for_chart
 
 
 DRILL_CACHE_TTL = 300
@@ -436,7 +437,8 @@ def extract_page_filters(chart, params) -> dict:
             vals = [v for v in vals if v]
         if vals:
             filters[col] = vals if len(vals) > 1 else vals[0]
-    return filters
+    filters = resolve_page_filters_for_chart(filters, chart)
+    return {k: v for k, v in filters.items() if k not in skip}
 
 
 def build_drill_filter(chart, params: dict) -> dict:
