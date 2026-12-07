@@ -160,7 +160,7 @@
     {% include "partials/idle_logout_modal.html" %}
     <script>
         window.IDLE_LOGOUT_CONFIG = {
-            enabled: true,
+            enabled: {{ idle_session_enabled|yesno:"true,false" }},
             timeoutMs: {{ idle_session_timeout_seconds|default:300 }} * 1000,
             warnMs: {{ idle_session_warning_seconds|default:30 }} * 1000,
             touchUrl: "{% url 'users:session_touch' %}",

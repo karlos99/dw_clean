@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.shortcuts import render, redirect
 from django.contrib import messages
 from django.db import connection
@@ -301,6 +302,23 @@ def project_settings(request):
             expected_credits[subject] = years
         cfg.diploma_expected_credits = expected_credits or None
 
+        # Inactivity logout: blank minutes falls back to IDLE_SESSION_TIMEOUT_SECONDS.
+        raw_idle_minutes = (request.POST.get('idle_logout_timeout_minutes') or '').strip()
+        try:
+            idle_minutes = int(raw_idle_minutes)
+        except (TypeError, ValueError):
+            idle_minutes = None
+        cfg.idle_logout_timeout_minutes = (
+            idle_minutes if idle_minutes and idle_minutes > 0 else None
+        )
+
+        from users.models import Role
+        valid_roles = set(Role.objects.values_list('name', flat=True))
+        cfg.idle_logout_excluded_roles = [
+            role for role in request.POST.getlist('idle_logout_excluded_roles')
+            if role in valid_roles
+        ]
+
         cfg.updated_by = request.user
         cfg.save()
 
@@ -418,6 +436,11 @@ def project_settings(request):
         'available_roles':             available_roles,
         'available_roles_json':        _json.dumps(available_roles),
         'diploma_expected_rows':       diploma_expected_rows,
+        'idle_logout_timeout_minutes': cfg.idle_logout_timeout_minutes,
+        'idle_logout_excluded_roles':  [str(r) for r in (cfg.idle_logout_excluded_roles or [])],
+        'idle_session_default_minutes': max(
+            1, round(getattr(settings, 'IDLE_SESSION_TIMEOUT_SECONDS', 300) / 60)
+        ),
     }
     return render(request, 'landing/project_settings.html', context)
 

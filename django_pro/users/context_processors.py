@@ -395,10 +395,13 @@ def user_can_access_page(user, page):
 
 
 def idle_session_settings(request):
+    from users.idle_session import idle_timeout_seconds, user_is_idle_exempt
+
     return {
-        'idle_session_timeout_seconds': getattr(
-            settings, 'IDLE_SESSION_TIMEOUT_SECONDS', 300,
+        'idle_session_enabled': not user_is_idle_exempt(
+            getattr(request, 'user', None)
         ),
+        'idle_session_timeout_seconds': idle_timeout_seconds(),
         'idle_session_warning_seconds': getattr(
             settings, 'IDLE_SESSION_WARNING_SECONDS', 30,
         ),

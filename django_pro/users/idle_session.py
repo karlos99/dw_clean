@@ -18,8 +18,44 @@ SESSION_LAST_ACTIVITY_KEY = 'last_user_activity_epoch'
 _SESSION_TOUCH_PATH = '/users/session-touch/'
 
 
-def _idle_timeout_seconds() -> int:
+def _project_config():
+    """Project settings singleton, or None when it cannot be loaded."""
+    try:
+        from landing.utils import get_project_config
+        return get_project_config()
+    except Exception:
+        return None
+
+
+def idle_timeout_seconds() -> int:
+    """Configured inactivity timeout; Project Settings wins over the env setting."""
+    cfg = _project_config()
+    minutes = getattr(cfg, 'idle_logout_timeout_minutes', None) if cfg else None
+    try:
+        if minutes is not None and int(minutes) > 0:
+            return int(minutes) * 60
+    except (TypeError, ValueError):
+        pass
     return int(getattr(settings, 'IDLE_SESSION_TIMEOUT_SECONDS', 300))
+
+
+def idle_logout_excluded_roles() -> set[str]:
+    cfg = _project_config()
+    roles = getattr(cfg, 'idle_logout_excluded_roles', None) if cfg else None
+    if not isinstance(roles, list):
+        return set()
+    return {str(role).strip() for role in roles if str(role).strip()}
+
+
+def user_is_idle_exempt(user) -> bool:
+    """True when the user holds a role excluded from inactivity logout."""
+    excluded = idle_logout_excluded_roles()
+    if not excluded or user is None or not getattr(user, 'is_authenticated', False):
+        return False
+    try:
+        return bool(excluded.intersection(user.role_names()))
+    except Exception:
+        return False
 
 
 def touch_session_activity(request) -> None:
@@ -80,7 +116,7 @@ def _idle_logout_response(request):
 
 
 class IdleSessionMiddleware:
-    """Expire Django sessions after IDLE_SESSION_TIMEOUT_SECONDS without activity."""
+    """Expire Django sessions after the configured inactivity timeout."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -88,16 +124,18 @@ class IdleSessionMiddleware:
     def __call__(self, request):
         user = getattr(request, 'user', None)
         if user is not None and user.is_authenticated:
-            now = time.time()
-            last_raw = request.session.get(SESSION_LAST_ACTIVITY_KEY)
-            timeout = _idle_timeout_seconds()
+            # Roles excluded in Project Settings never trip the timeout.
+            if not user_is_idle_exempt(user):
+                now = time.time()
+                last_raw = request.session.get(SESSION_LAST_ACTIVITY_KEY)
+                timeout = idle_timeout_seconds()
 
-            if last_raw is None:
-                touch_session_activity(request)
-            else:
-                elapsed = now - float(last_raw)
-                if elapsed > timeout:
-                    return _idle_logout_response(request)
+                if last_raw is None:
+                    touch_session_activity(request)
+                else:
+                    elapsed = now - float(last_raw)
+                    if elapsed > timeout:
+                        return _idle_logout_response(request)
 
             if _should_bump_on_navigation(request):
                 touch_session_activity(request)

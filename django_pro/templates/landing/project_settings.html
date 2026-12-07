@@ -308,6 +308,74 @@
                 </div>
             </div>
 
+            <!-- Card 3: Inactivity Logout -->
+            <div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/90 overflow-hidden">
+                <div class="px-6 py-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 border border-slate-200/60">
+                            <svg class="w-5 h-5 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                        </span>
+                        <div>
+                            <h3 class="text-base font-bold text-slate-900">Inactivity Logout</h3>
+                            <p class="text-xs text-slate-500 mt-0.5">Sign idle users out automatically, and exempt selected roles from the process.</p>
+                        </div>
+                    </div>
+                    <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 ring-1 ring-slate-200">
+                        {{ idle_logout_excluded_roles|length }} role{{ idle_logout_excluded_roles|length|pluralize }} exempt
+                    </span>
+                </div>
+
+                <div class="p-6 space-y-6">
+                    <!-- Timeout -->
+                    <div class="flex flex-wrap items-center justify-between gap-4">
+                        <div class="max-w-lg">
+                            <label for="idle_logout_timeout_minutes" class="block text-sm font-bold text-slate-900">Logout After Inactivity</label>
+                            <span class="block text-xs text-slate-500 mt-0.5 leading-relaxed">
+                                Minutes without activity before the user is signed out. Leave blank to use the system default ({{ idle_session_default_minutes }} minutes). The browser warning appears 30 seconds before logout.
+                            </span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <input type="number" id="idle_logout_timeout_minutes" name="idle_logout_timeout_minutes"
+                                   min="1" step="1"
+                                   value="{{ idle_logout_timeout_minutes|default_if_none:"" }}"
+                                   placeholder="{{ idle_session_default_minutes }}"
+                                   class="w-28 rounded-xl border-slate-300 shadow-sm text-sm font-bold text-center focus:border-slate-800 focus:ring-slate-800 py-2">
+                            <span class="text-xs font-semibold text-slate-500">minutes</span>
+                        </div>
+                    </div>
+
+                    <!-- Excluded Roles -->
+                    <div class="pt-5 border-t border-slate-100">
+                        <div class="mb-3">
+                            <span class="block text-sm font-bold text-slate-900">Exempt Roles</span>
+                            <span class="block text-xs text-slate-500 mt-0.5 leading-relaxed">
+                                Users holding any checked role are never signed out for inactivity, and the browser warning is disabled for them.
+                            </span>
+                        </div>
+                        {% if available_roles %}
+                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                            {% for role in available_roles %}
+                            <label class="flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer select-none
+                                          {% if role in idle_logout_excluded_roles %}border-slate-300 bg-slate-50 hover:bg-slate-100/70{% else %}border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300{% endif %}">
+                                <input type="checkbox" name="idle_logout_excluded_roles" value="{{ role }}"
+                                       {% if role in idle_logout_excluded_roles %}checked{% endif %}
+                                       class="h-4 w-4 rounded border-slate-300 text-slate-800 focus:ring-slate-700">
+                                <span class="text-sm font-semibold text-slate-800">{{ role }}</span>
+                                {% if role in idle_logout_excluded_roles %}
+                                <span class="ml-auto text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-slate-200 text-slate-700 rounded-md">
+                                    Exempt
+                                </span>
+                                {% endif %}
+                            </label>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <p class="text-xs text-slate-400 italic py-4">No roles found in the database.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
             <!-- Tab Footer Navigation (Solid monotone buttons) -->
             <div class="flex items-center justify-between pt-2">
                 <span class="text-xs text-slate-400">Section 1 of 5</span>

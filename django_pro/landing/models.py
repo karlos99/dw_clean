@@ -214,6 +214,24 @@ class ProjectConfig(models.Model):
         ),
     )
 
+    # ── Inactivity logout ─────────────────────────────────────────────────────
+    idle_logout_timeout_minutes = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Minutes of inactivity before a user is signed out. Null uses the "
+            "IDLE_SESSION_TIMEOUT_SECONDS setting (default 5 minutes)."
+        ),
+    )
+    idle_logout_excluded_roles = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Role names that are exempt from the inactivity logout process "
+            "(e.g. [\"Project Admin\"]). Empty means no roles are exempt."
+        ),
+    )
+
     # ── Audit ──────────────────────────────────────────────────────────────────
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
