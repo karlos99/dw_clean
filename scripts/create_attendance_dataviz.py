@@ -9,6 +9,11 @@ perfect attendance, no absences):
   * High absence — 5.0% to 9.9%
   * Chronic absence — 10.0% or above
 
+The page also includes absence-type counts parsed from the ``absence_dates``
+JSON on ``student_attendance`` (one row per absence event, mapped to its
+instructional week). Both the Absences and Tardies pages live in the Attendance
+navbar category under Students.
+
 Run inside the Django container:
 
     docker compose exec django python manage.py sync_to_clickhouse --tables student_attendance,analytics_student_attendance_weekly
@@ -118,6 +123,19 @@ ABSENCE_COLORS = {
 # Chart builder draws stack_order last-to-first; Chronic ends up on the bottom.
 ABSENCE_STACK = ['No Absence', 'Moderate Absence', 'High Absence', 'Chronic Absence']
 ABSENCE_CATEGORY_ORDER = ['No Absence', 'Moderate Absence', 'High Absence', 'Chronic Absence']
+ABSENCE_TYPE_COLORS = {
+    'Excused': '#4e79a7',
+    'Uncleared Absence': '#e15759',
+    'Verified Sick': '#59a14f',
+    'Personal Absence': '#edc948',
+    'Indp Study Day': '#76b7b2',
+    'Absence': '#f28e2b',
+    'Legally Excused': '#9c755f',
+    'Suspension': '#b07aa1',
+    'Truant': '#ff9da7',
+    'School Activity': '#bab0ac',
+    'Present': '#a0cbe8',
+}
 GRADE_ORDER = [
     'TK', 'KN', '01', '02', '03', '04', '05', '06', '07', '08',
     '09', '10', '11', '12', 'US.', 'Unknown',
@@ -126,6 +144,8 @@ GRADE_ORDER = [
 WEEKLY_TABLE = 'analytics_student_attendance_weekly'
 
 INSTRUCTIONAL_WEEK_ORDER = [str(w) for w in range(1, 43)]
+SCHOOL_DAY_ORDER = [str(d) for d in range(1, 201)]
+TARDY_PERIOD_ORDER = [f'Period {p}' for p in range(0, 12)]
 
 YEAR_LINE_COLORS = {
     '2024-2025': '#4e79a7',
@@ -167,6 +187,224 @@ _WEEKLY_COLUMNS = [
     'week_label',
     'attendance_rate_week',
 ]
+
+_ABSENCE_EVENT_COLUMNS = [
+    'ssid',
+    'stu_annual_key',
+    'student_name',
+    'grade',
+    'grade_label',
+    'school',
+    'school_state_id',
+    'status',
+    'school_year',
+    'school_week',
+    'week_start_date',
+    'week_end_date',
+    'week_label',
+    'absence_date',
+    'absence_code',
+    'absence_type',
+    'absence_event_key',
+    'absence_count',
+]
+
+_ABSENCE_EVENT_DRILL_COLUMNS = [
+    'ssid',
+    'student_name',
+    'grade',
+    'grade_label',
+    'school',
+    'school_year',
+    'school_week',
+    'week_label',
+    'absence_date',
+    'absence_code',
+    'absence_type',
+]
+
+# One row per absence event, placed in its instructional week by comparing the
+# JSON ``absence_dates`` event date against the weekly table's date boundaries.
+_ABSENCE_EVENTS_SQL = """
+SELECT
+    w.ssid AS ssid,
+    w.stu_annual_key AS stu_annual_key,
+    w.student_name AS student_name,
+    w.grade AS grade,
+    w.grade_label AS grade_label,
+    w.school AS school,
+    w.school_state_id AS school_state_id,
+    w.status AS status,
+    w.school_year AS school_year,
+    w.school_week AS school_week,
+    w.week_start_date AS week_start_date,
+    w.week_end_date AS week_end_date,
+    w.week_label AS week_label,
+    JSONExtractString(ev, 'date') AS absence_date,
+    JSONExtractString(ev, 'code') AS absence_code,
+    coalesce(
+        nullIf(JSONExtractString(ev, 'code_meaning'), ''),
+        nullIf(JSONExtractString(ev, 'code'), ''),
+        'Unknown'
+    ) AS absence_type,
+    concat(
+        w.ssid, '|', w.school_year, '|',
+        JSONExtractString(ev, 'date'), '|',
+        JSONExtractString(ev, 'code')
+    ) AS absence_event_key,
+    toFloat64(1) AS absence_count
+FROM analytics_student_attendance_weekly AS w
+INNER JOIN student_attendance AS sa
+    ON sa.ssid = w.ssid AND sa.school_year = w.school_year
+ARRAY JOIN JSONExtractArrayRaw(assumeNotNull(sa.absence_dates)) AS ev
+WHERE JSONExtractString(ev, 'date') >= coalesce(w.week_start_date, '')
+  AND JSONExtractString(ev, 'date') <= coalesce(w.week_end_date, '')
+"""
+
+
+_SCHOOL_DAY_COLUMNS = [
+    'ssid',
+    'student_name',
+    'grade',
+    'grade_label',
+    'school',
+    'school_state_id',
+    'status',
+    'school_year',
+    'school_day_number',
+    'absence_date',
+    'absence_type',
+    'absence_event_key',
+    'absence_count',
+]
+
+_SCHOOL_DAY_DRILL_COLUMNS = [
+    'ssid',
+    'student_name',
+    'grade',
+    'grade_label',
+    'school',
+    'school_year',
+    'school_day_number',
+    'absence_date',
+    'absence_type',
+]
+
+# Absence events keyed to the district calendar's sequential school-day number.
+# Uses dw_cal, which is intentionally read from PostgreSQL rather than ClickHouse.
+_SCHOOL_DAY_SQL = """
+SELECT
+    sa.ssid AS ssid,
+    cs.student_name AS student_name,
+    cs.grade AS grade,
+    CASE
+        WHEN upper(trim(coalesce(cs.grade, ''))) = 'TK' THEN 'TK'
+        WHEN upper(trim(coalesce(cs.grade, ''))) IN ('KN', 'K', 'KG') THEN 'KN'
+        WHEN upper(trim(coalesce(cs.grade, ''))) IN ('US', '250') THEN 'US.'
+        WHEN trim(coalesce(cs.grade, '')) ~ '^[0-9]+$'
+            THEN lpad((trim(cs.grade))::int::text, 2, '0')
+        WHEN trim(coalesce(cs.grade, '')) = '' THEN 'Unknown'
+        ELSE trim(cs.grade)
+    END AS grade_label,
+    cs.school AS school,
+    cs.school_state_id AS school_state_id,
+    cs.status AS status,
+    sa.school_year AS school_year,
+    (NULLIF(cal.school_day_number, ''))::int AS school_day_number,
+    (ev->>'date') AS absence_date,
+    coalesce(
+        nullif(ev->>'code_meaning', ''),
+        nullif(ev->>'code', ''),
+        'Unknown'
+    ) AS absence_type,
+    concat(
+        sa.ssid, '|', sa.school_year, '|',
+        ev->>'date', '|', coalesce(ev->>'code', '')
+    ) AS absence_event_key,
+    1::float8 AS absence_count
+FROM student_attendance AS sa
+INNER JOIN current_student AS cs ON cs.stu_annual_key = sa.stu_annual_key
+INNER JOIN relative_year AS ry ON ry.school_year = sa.school_year
+CROSS JOIN LATERAL jsonb_array_elements(sa.absence_dates::jsonb) AS ev
+INNER JOIN dw_cal AS cal
+    ON cal.calendar_date = (ev->>'date')
+   AND cal.school_year_label = sa.school_year
+   AND trim(coalesce(cal.is_instructional_day, '')) = '1'
+WHERE sa.absence_dates IS NOT NULL
+  AND trim(sa.absence_dates::text) NOT IN ('', '[]')
+  AND ry.offset_years >= -2
+  AND cal.calendar_date <= to_char(CURRENT_DATE, 'YYYY-MM-DD')
+"""
+
+_TARDY_COLUMNS = [
+    'ssid',
+    'student_name',
+    'grade',
+    'grade_label',
+    'school',
+    'school_state_id',
+    'status',
+    'school_year',
+    'tardy_date',
+    'tardy_period',
+    'tardy_period_label',
+    'tardy_code',
+    'tardy_type',
+    'tardy_event_key',
+    'tardy_count',
+]
+
+_TARDY_DRILL_COLUMNS = [
+    'ssid',
+    'student_name',
+    'grade',
+    'grade_label',
+    'school',
+    'school_year',
+    'tardy_date',
+    'tardy_period_label',
+    'tardy_type',
+]
+
+# One row per tardy event parsed from the student_attendance tardy_dates JSON.
+_TARDIES_SQL = """
+SELECT
+    sa.ssid AS ssid,
+    cs.student_name AS student_name,
+    cs.grade AS grade,
+    multiIf(
+        upper(trimBoth(ifNull(cs.grade, ''))) IN ('TK'), 'TK',
+        upper(trimBoth(ifNull(cs.grade, ''))) IN ('KN', 'K', 'KG'), 'KN',
+        upper(trimBoth(ifNull(cs.grade, ''))) IN ('US', '250'), 'US.',
+        match(trimBoth(ifNull(cs.grade, '')), '^[0-9]+$'),
+        lpad(toString(toInt32OrZero(trimBoth(cs.grade))), 2, '0'),
+        if(trimBoth(ifNull(cs.grade, '')) = '', 'Unknown', trimBoth(cs.grade))
+    ) AS grade_label,
+    cs.school AS school,
+    cs.school_state_id AS school_state_id,
+    cs.status AS status,
+    sa.school_year AS school_year,
+    JSONExtractString(ev, 'date') AS tardy_date,
+    toInt32OrZero(JSONExtractString(ev, 'period')) AS tardy_period,
+    concat('Period ', toString(toInt32OrZero(JSONExtractString(ev, 'period')))) AS tardy_period_label,
+    JSONExtractString(ev, 'code') AS tardy_code,
+    coalesce(
+        nullIf(JSONExtractString(ev, 'code_meaning'), ''),
+        nullIf(JSONExtractString(ev, 'code'), ''),
+        'Unknown'
+    ) AS tardy_type,
+    concat(
+        sa.ssid, '|', sa.school_year, '|',
+        JSONExtractString(ev, 'date'), '|',
+        JSONExtractString(ev, 'period'), '|',
+        JSONExtractString(ev, 'code')
+    ) AS tardy_event_key,
+    toFloat64(1) AS tardy_count
+FROM student_attendance AS sa
+INNER JOIN current_student AS cs ON cs.stu_annual_key = sa.stu_annual_key
+ARRAY JOIN JSONExtractArrayRaw(assumeNotNull(sa.tardy_dates)) AS ev
+WHERE cs.status = 'Active'
+"""
 
 
 def _recent_school_years(limit: int = 3) -> list[str]:
@@ -231,6 +469,36 @@ DATASET_SPECS = [
         'status_filter': ['Active'],
     },
     {
+        'name': f'{PREFIX} Absence Events by Week',
+        'description': (
+            'One row per absence event from the student_attendance absence_dates '
+            'JSON, mapped to its instructional school week. Used for absence-type '
+            'counts, year-over-year trends, and student-group comparisons.'
+        ),
+        'columns': _ABSENCE_EVENT_COLUMNS,
+        'sql': _ABSENCE_EVENTS_SQL,
+    },
+    {
+        'name': f'{PREFIX} Absences by School Day',
+        'description': (
+            'One row per absence event from the student_attendance absence_dates '
+            'JSON, labelled with the district calendar school-day number so counts '
+            'can be charted by school day instead of calendar date.'
+        ),
+        'columns': _SCHOOL_DAY_COLUMNS,
+        'sql': _SCHOOL_DAY_SQL,
+    },
+    {
+        'name': f'{PREFIX} Tardies by Period',
+        'description': (
+            'One row per tardy event from the student_attendance tardy_dates JSON, '
+            'including the recorded period and grade so tardies can be counted by '
+            'period and student group.'
+        ),
+        'columns': _TARDY_COLUMNS,
+        'sql': _TARDIES_SQL,
+    },
+    {
         'name': f'{PREFIX} Students',
         'description': (
             'One row per active student with a known attendance rate. '
@@ -248,6 +516,7 @@ CHART_SPECS = [
         'chart_type': 'line',
         'dataset': f'{PREFIX} Weekly by School Week',
         'source_filters': {},  # filled in main() with last three school years
+        'recent_years': True,
         'drill_columns': _WEEKLY_DRILL_COLUMNS,
         'drill_through_filter_map': {
             'x_col': 'school_week',
@@ -275,6 +544,7 @@ CHART_SPECS = [
             y_axis_min=85,
             y_axis_max=100,
             skip_page_filters=['school_year'],
+            truncate_current_year_at_last_data=True,
             color_map=YEAR_LINE_COLORS,
             y_band_zones=ATTENDANCE_Y_BANDS,
             legend_pos='bottom',
@@ -337,10 +607,215 @@ CHART_SPECS = [
             label_position='inside',
         ),
     },
+    {
+        'name': f'{PREFIX} Absence Types by Week',
+        'chart_type': 'stacked_bar',
+        'dataset': f'{PREFIX} Absence Events by Week',
+        'drill_columns': _ABSENCE_EVENT_DRILL_COLUMNS,
+        'drill_through_filter_map': {
+            'x_col': 'school_week',
+            'series_col': 'absence_type',
+        },
+        'column_defs': {
+            'school_week': 'Instructional Week',
+            'absence_type': 'Absence Type',
+            'absence_count': 'Absences',
+        },
+        'config': _base_cfg(
+            'stacked_bar', 'Absences by Type and Instructional Week',
+            x_col='school_week',
+            y_col='absence_count',
+            agg='sum',
+            stack_col='absence_type',
+            series_col='absence_type',
+            sort_col='__manual__',
+            category_order=INSTRUCTIONAL_WEEK_ORDER,
+            color_map=ABSENCE_TYPE_COLORS,
+            data_labels=False,
+            label_position='inside',
+            y_axis_min=0,
+        ),
+    },
+    {
+        'name': f'{PREFIX} Absence Count Trend',
+        'chart_type': 'line',
+        'dataset': f'{PREFIX} Absence Events by Week',
+        'source_filters': {},  # filled in main() with last three school years
+        'recent_years': True,
+        'drill_columns': _ABSENCE_EVENT_DRILL_COLUMNS,
+        'drill_through_filter_map': {
+            'x_col': 'school_week',
+            'series_col': 'school_year',
+        },
+        'column_defs': {
+            'school_week': 'Instructional Week',
+            'absence_count': 'Absences',
+            'school_year': 'School Year',
+        },
+        'config': _base_cfg(
+            'line', 'Absence Count Trend Across School Years',
+            x_col='school_week',
+            y_col='absence_count',
+            agg='sum',
+            stack_col='school_year',
+            series_col='school_year',
+            sort_col='__manual__',
+            category_order=INSTRUCTIONAL_WEEK_ORDER,
+            skip_page_filters=['school_year'],
+            truncate_current_year_at_last_data=True,
+            color_map=YEAR_LINE_COLORS,
+            show_grid=True,
+            data_labels=False,
+            show_points=True,
+            smooth=False,
+            y_axis_min=0,
+        ),
+    },
+    {
+        'name': f'{PREFIX} Absence Count by Student Group',
+        'chart_type': 'stacked_bar',
+        'dataset': f'{PREFIX} Absence Events by Week',
+        'drill_columns': _ABSENCE_EVENT_DRILL_COLUMNS,
+        'drill_through_filter_map': {
+            'x_col': 'grade_label',
+            'series_col': 'absence_type',
+        },
+        'column_defs': {
+            'grade_label': 'Grade',
+            'absence_type': 'Absence Type',
+            'absence_count': 'Absences',
+        },
+        'config': _base_cfg(
+            'stacked_bar', 'Absence Count by Grade and Absence Type',
+            x_col='grade_label',
+            y_col='absence_count',
+            agg='sum',
+            stack_col='absence_type',
+            series_col='absence_type',
+            sort_col='__manual__',
+            category_order=GRADE_ORDER,
+            color_map=ABSENCE_TYPE_COLORS,
+            data_labels=False,
+            label_position='inside',
+            y_axis_min=0,
+        ),
+    },
+    {
+        'name': f'{PREFIX} Absences by School Day',
+        'chart_type': 'line',
+        'dataset': f'{PREFIX} Absences by School Day',
+        'drill_columns': _SCHOOL_DAY_DRILL_COLUMNS,
+        'drill_through_filter_map': {
+            'x_col': 'school_day_number',
+            'series_col': 'school_year',
+        },
+        'column_defs': {
+            'school_day_number': 'School Day',
+            'absence_count': 'Absences',
+            'absence_date': 'Date',
+            'school_year': 'School Year',
+        },
+        'config': _base_cfg(
+            'line', 'Absence Count by School Day Across School Years',
+            x_col='school_day_number',
+            y_col='absence_count',
+            agg='sum',
+            stack_col='school_year',
+            series_col='school_year',
+            sort_col='__manual__',
+            category_order=SCHOOL_DAY_ORDER,
+            skip_page_filters=['school_year'],
+            skip_blank_filter=True,
+            truncate_current_year_at_last_data=True,
+            color_map=YEAR_LINE_COLORS,
+            data_labels=False,
+            show_points=False,
+            smooth=False,
+            y_axis_min=0,
+        ),
+    },
+    {
+        'name': f'{PREFIX} Tardies by Period and Grade',
+        'chart_type': 'stacked_bar',
+        'dataset': f'{PREFIX} Tardies by Period',
+        'drill_columns': _TARDY_DRILL_COLUMNS,
+        'drill_through_filter_map': {
+            'x_col': 'tardy_period_label',
+            'series_col': 'grade_label',
+        },
+        'column_defs': {
+            'tardy_period_label': 'Period',
+            'grade_label': 'Grade',
+            'tardy_count': 'Tardies',
+        },
+        'config': _base_cfg(
+            'stacked_bar', 'Tardies by Period and Grade',
+            x_col='tardy_period_label',
+            y_col='tardy_count',
+            agg='sum',
+            stack_col='grade_label',
+            series_col='grade_label',
+            sort_col='__manual__',
+            category_order=TARDY_PERIOD_ORDER,
+            data_labels=False,
+            label_position='inside',
+            y_axis_min=0,
+        ),
+    },
 ]
 
+PAGE_FILTER_SPECS = [
+    {
+        'id': 'school_year',
+        'label': 'School Year',
+        'source_col': 'school_year',
+        'source_table': 'current_student',
+        'widget': 'select',
+        'default_val': '__sy_this__',
+        'hidden': False,
+    },
+    {
+        'id': 'school',
+        'label': 'School',
+        'source_col': 'school',
+        'source_table': 'current_student',
+        'widget': 'multi',
+        'default_val': '',
+        'hidden': False,
+    },
+    {
+        'id': 'grade',
+        'label': 'Grade',
+        'source_col': 'grade_label',
+        'source_table': 'current_student',
+        'widget': 'multi',
+        'default_val': '',
+        'hidden': False,
+    },
+]
+
+ABSENCE_LEVEL_DESCRIPTION = """
+<div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+  <h2 class="text-sm font-bold text-slate-800">Absence Levels</h2>
+  <p class="mt-1 text-xs text-slate-600">
+    Absence percent is 100 minus the stored attendance rate. Students are grouped into
+    four reporting bands, from no absences through chronic absence:
+  </p>
+  <ul class="mt-2 grid gap-1.5 text-xs text-slate-700 sm:grid-cols-2">
+    <li><span class="inline-block h-2.5 w-2.5 rounded-full" style="background:#4e79a7"></span>
+      <strong>No Absence</strong> — 0.0% absence</li>
+    <li><span class="inline-block h-2.5 w-2.5 rounded-full" style="background:#59a14f"></span>
+      <strong>Moderate Absence</strong> — 0.1% to 4.9%</li>
+    <li><span class="inline-block h-2.5 w-2.5 rounded-full" style="background:#edc948"></span>
+      <strong>High Absence</strong> — 5.0% to 9.9%</li>
+    <li><span class="inline-block h-2.5 w-2.5 rounded-full" style="background:#e15759"></span>
+      <strong>Chronic Absence</strong> — 10.0% or above</li>
+  </ul>
+</div>
+"""
+
 PAGE_SPEC = {
-    'title': 'Attendance',
+    'title': 'Absences',
     'slug': 'attendance',
     'description': (
         'Student attendance summarized as absence rate (100 minus the stored '
@@ -348,36 +823,11 @@ PAGE_SPEC = {
         'into no, moderate, high, and chronic absence bands. Use the school '
         'year and school filters to match CALPADS-style reporting views.'
     ),
-    'page_filters': [
-        {
-            'id': 'school_year',
-            'label': 'School Year',
-            'source_col': 'school_year',
-            'source_table': 'current_student',
-            'widget': 'select',
-            'default_val': '__sy_this__',
-            'hidden': False,
-        },
-        {
-            'id': 'school',
-            'label': 'School',
-            'source_col': 'school',
-            'source_table': 'current_student',
-            'widget': 'multi',
-            'default_val': '',
-            'hidden': False,
-        },
-        {
-            'id': 'grade',
-            'label': 'Grade',
-            'source_col': 'grade_label',
-            'source_table': 'current_student',
-            'widget': 'multi',
-            'default_val': '',
-            'hidden': False,
-        },
-    ],
+    'page_filters': PAGE_FILTER_SPECS,
     'rows': [
+        {'sections': [
+            {'html': ABSENCE_LEVEL_DESCRIPTION, 'gs_x': 0, 'gs_w': 12, 'gs_h': 4},
+        ]},
         {'sections': [
             {'chart': f'{PREFIX} Weekly Attendance Trend', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
         ]},
@@ -386,6 +836,34 @@ PAGE_SPEC = {
         ]},
         {'sections': [
             {'chart': f'{PREFIX} Share by Grade', 'gs_x': 0, 'gs_w': 12, 'gs_h': 8},
+        ]},
+        {'sections': [
+            {'chart': f'{PREFIX} Absence Types by Week', 'gs_x': 0, 'gs_w': 12, 'gs_h': 8},
+        ]},
+        {'sections': [
+            {'chart': f'{PREFIX} Absence Count Trend', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
+        ]},
+        {'sections': [
+            {'chart': f'{PREFIX} Absence Count by Student Group', 'gs_x': 0, 'gs_w': 12, 'gs_h': 8},
+        ]},
+        {'sections': [
+            {'chart': f'{PREFIX} Absences by School Day', 'gs_x': 0, 'gs_w': 12, 'gs_h': 8},
+        ]},
+    ],
+}
+
+TARDY_PAGE_SPEC = {
+    'title': 'Tardies',
+    'slug': 'tardies',
+    'description': (
+        'Student tardies parsed from the attendance records, counted by the '
+        'recorded period and grade. Use the school year, school, and grade '
+        'filters to focus the view.'
+    ),
+    'page_filters': PAGE_FILTER_SPECS,
+    'rows': [
+        {'sections': [
+            {'chart': f'{PREFIX} Tardies by Period and Grade', 'gs_x': 0, 'gs_w': 12, 'gs_h': 8},
         ]},
     ],
 }
@@ -419,7 +897,7 @@ def enable_dataset_tables():
         print('enabled_dataset_tables is empty; leaving unrestricted.')
         return
     added = []
-    for table in (WEEKLY_TABLE,):
+    for table in (WEEKLY_TABLE, 'student_attendance'):
         if table not in enabled:
             enabled.append(table)
             added.append(table)
@@ -538,48 +1016,80 @@ def upsert_page(spec, charts, owner):
                 tab=None,
             )
             for s_idx, sec_spec in enumerate(row_spec['sections']):
-                DataVizPageSection.objects.create(
-                    page=page,
-                    row=row,
-                    element_type=DataVizPageSection.TYPE_CHART,
-                    chart=charts[sec_spec['chart']],
-                    show_title=False,
-                    gs_x=sec_spec.get('gs_x', 0),
-                    gs_y=0,
-                    gs_w=sec_spec.get('gs_w', 6),
-                    gs_h=sec_spec.get('gs_h', 6),
-                    position=s_idx,
-                )
+                common = {
+                    'page': page,
+                    'row': row,
+                    'show_title': False,
+                    'gs_x': sec_spec.get('gs_x', 0),
+                    'gs_y': 0,
+                    'gs_w': sec_spec.get('gs_w', 6),
+                    'gs_h': sec_spec.get('gs_h', 6),
+                    'position': s_idx,
+                }
+                if sec_spec.get('html'):
+                    DataVizPageSection.objects.create(
+                        element_type=DataVizPageSection.TYPE_HTML,
+                        html_content=sec_spec['html'],
+                        **common,
+                    )
+                else:
+                    DataVizPageSection.objects.create(
+                        element_type=DataVizPageSection.TYPE_CHART,
+                        chart=charts[sec_spec['chart']],
+                        **common,
+                    )
     publish_page(page, owner)
     print(f'  page published: {page.title} -> /dataviz/pages/{page.slug}/')
     return page
 
 
-def attach_to_menu(page):
+def attach_to_menu(page, tardy_page=None):
     from users.models_pages import Page
 
-    category, _ = Page.objects.update_or_create(
-        slug='attendance',
+    students, _ = Page.objects.update_or_create(
+        slug='students',
         defaults={
-            'name': 'Attendance',
-            'app_reference': 'attendance',
-            'description': 'Student absence level dashboards',
-            'url_path': '',
+            'name': 'Students',
             'status': 'active',
             'is_menu_category': True,
             'show_in_menu': True,
-            'menu_order': 56,
+            'menu_order': 58,
+            'url_path': '',
             'required_roles': [],
             'is_public': False,
         },
     )
-    if page.linked_site_page_id:
-        site = Page.objects.get(pk=page.linked_site_page_id)
-        site.parent_page = category
-        site.menu_order = 0
+    attendance_category, _ = Page.objects.update_or_create(
+        slug='attendance',
+        defaults={
+            'name': 'Attendance',
+            'app_reference': 'attendance',
+            'description': 'Student absences and tardies',
+            'status': 'active',
+            'url_path': '',
+            'is_menu_category': True,
+            'show_in_menu': True,
+            'menu_order': 0,
+            'parent_page': students,
+            'required_roles': [],
+            'is_public': False,
+        },
+    )
+
+    def _place(site_page_id, order):
+        if not site_page_id:
+            return
+        site = Page.objects.get(pk=site_page_id)
+        site.parent_page = attendance_category
+        site.menu_order = order
         site.show_in_menu = True
         site.save(update_fields=['parent_page', 'menu_order', 'show_in_menu'])
-    print('  menu category "Attendance" updated.')
+
+    _place(page.linked_site_page_id, 0)
+    if tardy_page:
+        _place(tardy_page.linked_site_page_id, 1)
+
+    print('  menu: Absences and Tardies placed under "Students > Attendance".')
 
 
 def main():
@@ -598,15 +1108,16 @@ def main():
     chart_specs = []
     for spec in CHART_SPECS:
         item = dict(spec)
-        if item['name'].endswith('Weekly Attendance Trend') and recent_years:
+        if item.pop('recent_years', False) and recent_years:
             item['source_filters'] = {'school_year': recent_years}
         chart_specs.append(item)
 
     datasets = {spec['name']: upsert_dataset(spec, owner) for spec in DATASET_SPECS}
     charts = {spec['name']: upsert_chart(spec, datasets, owner) for spec in chart_specs}
     page = upsert_page(PAGE_SPEC, charts, owner)
-    attach_to_menu(page)
-    print('Attendance page ready.')
+    tardy_page = upsert_page(TARDY_PAGE_SPEC, charts, owner)
+    attach_to_menu(page, tardy_page)
+    print('Attendance pages ready.')
 
 
 if __name__ == '__main__':

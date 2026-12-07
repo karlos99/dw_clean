@@ -545,16 +545,19 @@ def _clickhouse_aggregate_sql_dataset(ds, cfg, filters, column_mappings, *,
         return None
 
     # build_option drops blank group/series values; mirror that here so the
-    # compact frame has no blank categories.
+    # compact frame has no blank categories. A dataset can opt out when its SQL
+    # already excludes blanks; the text-cast filters can otherwise force a full
+    # materialisation of an expensive custom-SQL subquery.
     blank_conditions = []
     measure_names = {y_col, series_col, group_col} - {''}
-    for col in dim_cols:
-        if col in measure_names:
-            continue
-        expr = _sql_ident(alias_to_src[col])
-        if not expr:
-            return None
-        blank_conditions.append(_sql_wrapper_blank_filter(expr, postgres=postgres))
+    if not cfg.get('skip_blank_filter'):
+        for col in dim_cols:
+            if col in measure_names:
+                continue
+            expr = _sql_ident(alias_to_src[col])
+            if not expr:
+                return None
+            blank_conditions.append(_sql_wrapper_blank_filter(expr, postgres=postgres))
     where_parts = [p for p in (where_sql, ' AND '.join(blank_conditions)) if p]
     where_sql = ' AND '.join(f'({p})' for p in where_parts)
 
