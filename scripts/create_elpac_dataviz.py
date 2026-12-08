@@ -47,6 +47,7 @@ LIVE_DATASET_IDS = {
     f'{ELPAC_PREFIX} Student Results': 19,
     f'{ELPAC_PREFIX} Language Domain Results': 20,
     f'{ELPAC_PREFIX} ELPI Results': 21,
+    f'{ELPAC_PREFIX} ELPI Comparison Cohort': 83,
 }
 LIVE_CHART_IDS = {
     f'{ELPAC_PREFIX} Overall PL by Year': 298,
@@ -68,6 +69,7 @@ LIVE_CHART_IDS = {
     f'{ELPAC_PREFIX} ELPI by School (A-M)': 314,
     f'{ELPAC_PREFIX} ELPI by School (N-Z)': 315,
     f'{ELPAC_PREFIX} ELPI by Grade Level': 316,
+    f'{ELPAC_PREFIX} ELPI Comparison': 617,
     f'{ELPAC_PREFIX} Overall PL by School Table': 317,
     f'{ELPAC_PREFIX} Language Domain PL by School Table': 318,
     f'{ELPAC_PREFIX} Skill Domain PL by School Table': 319,
@@ -968,6 +970,9 @@ PAGE_LAYOUT_ROWS = [
     ]},
     {'tab': 'ELPI Results', 'label': 'ELPI by year', 'sections': [
         {'chart': f'{ELPAC_PREFIX} ELPI by Year', 'gs_x': 0, 'gs_w': 12, 'gs_h': 7},
+    ]},
+    {'tab': 'ELPI Results', 'label': 'ELPI year-over-year comparison', 'sections': [
+        {'chart': f'{ELPAC_PREFIX} ELPI Comparison', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
     ]},
     {'tab': 'ELPI Results', 'label': 'ELPI by school — A–M', 'sections': [
         {'chart': f'{ELPAC_PREFIX} ELPI by School (A-M)', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
