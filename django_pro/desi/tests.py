@@ -1852,13 +1852,13 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
             {self.student.stu_annual_key},
         )
 
-    def test_view_only_school_blocks_coordinator_save(self):
+    def test_view_only_school_does_not_block_coordinator_save(self):
         DesiSchoolAccess.objects.create(school_state_id="SCH-A", teachers_can_edit=False)
         coord = User.objects.create_user(username="coord2@test.com", email="coord2@test.com", password="password123")
         coord.roles.add(self.coordinator_role)
         coord.schools = ["SCH-A"]
         coord.save()
-        self.assertFalse(can_edit_desi(coord, student=self.student))
+        self.assertTrue(can_edit_desi(coord, student=self.student))
 
     def test_coordinator_dashboard_access_tab_renders(self):
         coord = User.objects.create_user(username="cd@test.com", email="cd@test.com", password="password123")

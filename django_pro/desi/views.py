@@ -136,10 +136,11 @@ def can_edit_desi(user, student=None, school_state_id=None):
     """
     Whether the user may save designated supports/completions for a student.
 
-    Project/District/School Admin -> edit. A Teacher (including one who also
-    holds an add-on Testing Coordinator role) edits their own students unless
-    the school's DesiSchoolAccess.teachers_can_edit is False. Testing
-    Coordinators edit students in the schools they administer. School View /
+    Project/District/School Admin -> edit. Teachers edit their own students unless
+    the school's DesiSchoolAccess.teachers_can_edit is False (a user who also holds
+    Testing Coordinator is school-wide and follows coordinator rules, not the
+    teacher toggle). Testing Coordinators may edit students in the schools they
+    administer regardless of teachers_can_edit. School View /
     School Gr View users are read-only, but either role combined with a role
     that grants edit rights (Testing Coordinator, School Admin, 504_Admin, ...)
     keeps those rights.
@@ -194,13 +195,6 @@ def can_edit_desi(user, student=None, school_state_id=None):
         if allowed_schools is not None:
             if not school_state_id or school_state_id not in allowed_schools:
                 return False
-        if school_state_id:
-            try:
-                access = DesiSchoolAccess.objects.get(school_state_id=school_state_id)
-                if not access.teachers_can_edit:
-                    return False
-            except DesiSchoolAccess.DoesNotExist:
-                pass
         return True
 
     if any(r in {'School View', 'School Gr View'} for r in role_names):
