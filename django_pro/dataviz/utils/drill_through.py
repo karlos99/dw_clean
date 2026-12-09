@@ -910,7 +910,10 @@ def _try_sql_dataset_filtered_fetch(chart, ds, drill_filters, user):
         if isinstance(col, str):
             alias_to_src.setdefault(col, col)
 
-    filters = dict(chart.source_filters or {})
+    filters = {
+        k: v for k, v in (chart.source_filters or {}).items()
+        if k not in set((chart.config or {}).get('drill_skip_source_filters') or [])
+    }
     filters.update(drill_filters or {})
     if 'grade' in filters and 'grade_label' not in filters and 'grade_label' in alias_to_src:
         filters['grade_label'] = filters.pop('grade')
@@ -979,6 +982,14 @@ def execute_drill_query(
     Returns {'rows', 'columns', 'all_columns', 'total_rows', 'page',
              'per_page', 'error'}.
     """
+    # Optional student-level dataset for drill rows while the chart itself
+    # renders from a pre-aggregated dataset.
+    drill_dataset_id = (chart.config or {}).get('drill_dataset_id')
+    if drill_dataset_id and chart.source_type == 'dataset':
+        import copy as _copy
+        chart = _copy.copy(chart)
+        chart.source_id = int(drill_dataset_id)
+
     # dynamic_summary_table (calculations mode): extract calc sentinels before
     # they leak into SQL filters; fetch value/threshold columns for post-filter.
     dyn_calc_value_col = None
@@ -1411,7 +1422,11 @@ def execute_drill_query(
         # compiler. Apply their click-derived equality filters and chart source filters
         # after the full source result is fetched, then paginate the filtered rows below.
         if rows and (drill_filters or getattr(chart, 'source_filters', None)) and (chart.source_type == 'sql' or raw_dataset_source):
-            combined_sf = dict(getattr(chart, 'source_filters', None) or {})
+            _skip_sf = set((chart.config or {}).get('drill_skip_source_filters') or [])
+            combined_sf = {
+                k: v for k, v in (getattr(chart, 'source_filters', None) or {}).items()
+                if k not in _skip_sf
+            }
             combined_sf.update(drill_filters)
             rows = _apply_drill_row_filters(rows, combined_sf)
 

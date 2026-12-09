@@ -15,23 +15,30 @@
         </a>
     </div>
 
-    <!-- Tabs -->
+    {% if support_admin_visible_tab_count > 1 %}
     <div class="flex flex-wrap gap-1 border-b border-slate-200 mb-6">
+        {% if support_admin_tabs.access %}
         <a href="{% url 'desi:coordinator_dashboard' %}?tab=access"
            class="px-4 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition {% if tab == 'access' %}border-blue-600 text-blue-700{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
             School Access
         </a>
+        {% endif %}
+        {% if support_admin_tabs.completion %}
         <a href="{% url 'desi:coordinator_dashboard' %}?tab=completion"
            class="px-4 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition {% if tab == 'completion' %}border-blue-600 text-blue-700{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
             Assigned Assessments
         </a>
+        {% endif %}
+        {% if support_admin_tabs.entered %}
         <a href="{% url 'desi:coordinator_dashboard' %}?tab=entered"
            class="px-4 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition {% if tab == 'entered' %}border-blue-600 text-blue-700{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
             Entered Supports
         </a>
+        {% endif %}
     </div>
+    {% endif %}
 
-    {% if tab == 'access' %}
+    {% if tab == 'access' and support_admin_tabs.access %}
     <!-- SCHOOL ACCESS TAB -->
     <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-200 bg-slate-900 text-white">
@@ -76,7 +83,7 @@
         {% endif %}
     </div>
 
-    {% elif tab == 'completion' %}
+    {% elif tab == 'completion' and support_admin_tabs.completion %}
     <!-- COMPLETION REPORT TAB -->
     {% include "desi/partials/support_admin_report_controls.html" with report_kind="completion" %}
 
@@ -147,7 +154,7 @@
     </div>
     {% endif %}
 
-    {% else %}
+    {% elif tab == 'entered' and support_admin_tabs.entered %}
     <!-- ENTERED SUPPORTS TAB -->
     {% include "desi/partials/support_admin_report_controls.html" with report_kind="entered" %}
 
@@ -167,12 +174,11 @@
                         <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">SSID</th>
                         <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Grade</th>
                         <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Teachers</th>
-                        <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">CAASPP ELA</th>
-                        <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">CAASPP Math</th>
-                        <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">CAASPP Science</th>
-                        <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">ELPAC Supports</th>
-                        <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">From SEIS</th>
-                        <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Assigned Assessments</th>
+                        {% for ast in entered.assessments %}
+                        <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider min-w-[10rem]">
+                            {{ ast.name }}{% if ast.subject %}<span class="block font-normal text-slate-400 normal-case">{{ ast.subject }}</span>{% endif %}
+                        </th>
+                        {% endfor %}
                         <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Updated By</th>
                         <th class="px-4 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Updated At</th>
                     </tr>
@@ -184,18 +190,21 @@
                         <td class="px-4 py-2 text-slate-600 whitespace-nowrap">{{ row.ssid }}</td>
                         <td class="px-4 py-2 text-slate-600">{{ row.grade }}</td>
                         <td class="px-4 py-2 text-slate-600 max-w-xs">{{ row.teachers|default:"—" }}</td>
-                        <td class="px-4 py-2 text-slate-700 max-w-md">{{ row.supports_caaspp_ela|default:"—" }}</td>
-                        <td class="px-4 py-2 text-slate-700 max-w-md">{{ row.supports_caaspp_math|default:"—" }}</td>
-                        <td class="px-4 py-2 text-slate-700 max-w-md">{{ row.supports_caaspp_science|default:"—" }}</td>
-                        <td class="px-4 py-2 text-slate-700 max-w-md">{{ row.supports_elpac|default:"—" }}</td>
-                        <td class="px-4 py-2 whitespace-nowrap">
-                            {% if row.has_seis_supports %}
-                            <span class="inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-violet-100 text-violet-800 border border-violet-200">Yes</span>
+                        {% for ast in entered.assessments %}
+                        <td class="px-4 py-2 text-slate-700 align-top max-w-sm">
+                            {% with items=row.supports_by_assessment_id|get_item:ast.id %}
+                            {% if items %}
+                            <ul class="list-disc pl-4 space-y-0.5">
+                                {% for item in items %}
+                                <li>{{ item.label }}</li>
+                                {% endfor %}
+                            </ul>
                             {% else %}
-                            <span class="text-slate-400">No</span>
+                            <span class="text-slate-400">—</span>
                             {% endif %}
+                            {% endwith %}
                         </td>
-                        <td class="px-4 py-2 text-emerald-700 whitespace-nowrap">{{ row.completions|default:"—" }}</td>
+                        {% endfor %}
                         <td class="px-4 py-2 text-slate-600 whitespace-nowrap">{{ row.updated_by|default:"—" }}</td>
                         <td class="px-4 py-2 text-slate-500 whitespace-nowrap">{{ row.updated_at|default:"—" }}</td>
                     </tr>

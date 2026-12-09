@@ -10,6 +10,7 @@ from .models import (
     DesiSchoolAccess,
     DesiSeis,
     DesiSeisDisplaySettings,
+    SupportAdminPageSettings,
     StudentAccommodation,
     StudentAssessmentCompletion,
     SupportRule,
@@ -132,6 +133,24 @@ class DesiSeisAdmin(admin.ModelAdmin):
 class DesiSeisDisplaySettingsAdmin(admin.ModelAdmin):
     list_display = ('id', 'updated_by', 'updated_at')
     filter_horizontal = ('assessments',)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SupportAdminPageSettings)
+class SupportAdminPageSettingsAdmin(admin.ModelAdmin):
+    list_display = (
+        'id',
+        'show_school_access',
+        'show_assigned_assessments',
+        'show_entered_supports',
+        'updated_by',
+        'updated_at',
+    )
 
     def has_add_permission(self, request):
         return False

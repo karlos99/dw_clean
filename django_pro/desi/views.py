@@ -1556,8 +1556,9 @@ def admin_dashboard(request):
 
     # SEIS display settings: which assessments surface SEIS settings for
     # students, independent of each assessment's is_active flag.
-    from .models import DesiSeisDisplaySettings
+    from .models import DesiSeisDisplaySettings, SupportAdminPageSettings
     seis_settings = DesiSeisDisplaySettings.objects.first()
+    support_admin_settings, _ = SupportAdminPageSettings.objects.get_or_create(pk=1)
     if request.method == 'POST':
         action = request.POST.get('action', '').strip()
         if action == 'save_assessment_order' or 'assessment_order' in request.POST:
@@ -1604,6 +1605,21 @@ def admin_dashboard(request):
             )
             return redirect('desi:admin_dashboard')
 
+        if action == 'support_admin_page_settings':
+            support_admin_settings.show_school_access = (
+                request.POST.get('show_school_access') == 'on'
+            )
+            support_admin_settings.show_assigned_assessments = (
+                request.POST.get('show_assigned_assessments') == 'on'
+            )
+            support_admin_settings.show_entered_supports = (
+                request.POST.get('show_entered_supports') == 'on'
+            )
+            support_admin_settings.updated_by = request.user
+            support_admin_settings.save()
+            messages.success(request, "Support Admin page settings saved.")
+            return redirect('desi:admin_dashboard')
+
     seis_selected_assessment_ids = (
         set(seis_settings.assessments.values_list('id', flat=True))
         if seis_settings else set()
@@ -1644,6 +1660,7 @@ def admin_dashboard(request):
         'seis_settings': seis_settings,
         'seis_selected_assessment_ids': seis_selected_assessment_ids,
         'seis_selection_saved': DesiSeisDisplaySettings.objects.exists(),
+        'support_admin_settings': support_admin_settings,
     }
     return render(request, 'desi/admin_dashboard.html', context)
 
@@ -1776,7 +1793,22 @@ def coordinator_dashboard(request):
     allowed_qs = _coordinator_allowed_schools_qs(request.user)
     allowed_ids = set(allowed_qs.values_list('state_id', flat=True))
 
+    from .models import SupportAdminPageSettings
+    support_admin_settings, _ = SupportAdminPageSettings.objects.get_or_create(pk=1)
+    support_admin_tabs = {
+        'access': support_admin_settings.show_school_access,
+        'completion': support_admin_settings.show_assigned_assessments,
+        'entered': support_admin_settings.show_entered_supports,
+    }
+    visible_tabs = [name for name, shown in support_admin_tabs.items() if shown]
+    if not visible_tabs:
+        visible_tabs = ['access']
+        support_admin_tabs['access'] = True
+
     if request.method == 'POST':
+        if not support_admin_tabs.get('access'):
+            messages.error(request, "School Access is not available.")
+            return redirect(reverse('desi:coordinator_dashboard') + f'?tab={visible_tabs[0]}')
         for school_state_id in request.POST.getlist('school_id'):
             if not school_state_id or school_state_id not in allowed_ids:
                 continue
@@ -1789,8 +1821,13 @@ def coordinator_dashboard(request):
         messages.success(request, "Teacher access settings saved.")
         return redirect(reverse('desi:coordinator_dashboard') + '?tab=access')
 
-    raw_tab = request.GET.get('tab', 'access')
-    tab = raw_tab if raw_tab in ('access', 'completion', 'entered') else 'access'
+    raw_tab = request.GET.get('tab', visible_tabs[0])
+    tab = raw_tab if raw_tab in ('access', 'completion', 'entered') else visible_tabs[0]
+    if tab not in visible_tabs:
+        query = request.GET.copy()
+        query['tab'] = visible_tabs[0]
+        return redirect(f"{reverse('desi:coordinator_dashboard')}?{query.urlencode()}")
+
     schools = list(allowed_qs)
 
     access_map = {
@@ -1830,20 +1867,29 @@ def coordinator_dashboard(request):
     scope = request.GET.get('scope', 'school')
     report_requested = request.GET.get('run') == '1'
 
-    if tab in ('completion', 'report') and report_requested and selected_school and selected_year:
+    if (
+        tab == 'completion'
+        and support_admin_tabs.get('completion')
+        and report_requested
+        and selected_school
+        and selected_year
+    ):
         from .report_utils import build_school_report
         completion = build_school_report(selected_school.state_id, selected_year)
 
-    support_filter_groups = []
-    selected_support_filter = ''
-    coordinator_can_edit_students = False
+    entered_report_filter_groups = []
+    entered_assessments_all = True
+    selected_entered_assessment_ids = []
+    entered_supports_filter = {}
+    entered_support_checks = {}
 
     if tab == 'entered' and selected_school and selected_year:
         from .report_utils import (
+            active_entered_report_assessments,
+            build_entered_support_report_filter_context,
             build_entered_supports_report,
-            build_support_filter_groups,
             list_school_teachers,
-            parse_support_filter_value,
+            parse_entered_support_report_filters,
             teacher_options_by_school,
         )
         school_ids = [s.state_id for s in schools]
@@ -1853,21 +1899,37 @@ def coordinator_dashboard(request):
         selected_teacher = request.GET.get('teacher', '').strip()
         if selected_teacher and selected_teacher not in teacher_options:
             selected_teacher = ''
-        support_filter_groups = build_support_filter_groups()
-        selected_support_filter = request.GET.get('support', '').strip()
-        if parse_support_filter_value(selected_support_filter) == (None, None):
-            selected_support_filter = ''
-        coordinator_can_edit_students = (
-            can_edit_desi(request.user, school_state_id=selected_school.state_id)
-            and (
-                request.user.is_superuser
-                or _is_project_admin(request.user)
-                or _is_testing_coordinator(request.user)
-            )
+
+        report_assessment_list = active_entered_report_assessments()
+        entered_report_filter_groups = build_entered_support_report_filter_context()
+        raw_assessment_params = request.GET.getlist('entered_assessments')
+        entered_assessments_all = (
+            not raw_assessment_params
+            or raw_assessment_params == ['all']
+            or 'all' in raw_assessment_params
         )
+        column_assessments, entered_supports_filter = parse_entered_support_report_filters(
+            request.GET,
+            report_assessment_list,
+        )
+        selected_entered_assessment_ids = [ast.id for ast in column_assessments]
+        entered_support_checks = {}
+        for ast_id, spec in entered_supports_filter.items():
+            if spec == 'all':
+                entered_support_checks[ast_id] = {'all': True, 'tokens': []}
+            else:
+                entered_support_checks[ast_id] = {
+                    'all': False,
+                    'tokens': [
+                        f"{'o' if kind == 'option' else 'a'}{token_id}"
+                        for kind, token_id in spec
+                    ],
+                }
+
         if report_requested:
             report_kwargs = {
-                'support_filter': selected_support_filter,
+                'column_assessments': column_assessments,
+                'supports_filter': entered_supports_filter,
             }
             if scope == 'teacher' and selected_teacher:
                 entered = build_entered_supports_report(
@@ -1896,9 +1958,13 @@ def coordinator_dashboard(request):
         'selected_teacher': selected_teacher,
         'scope': scope,
         'report_requested': report_requested,
-        'support_filter_groups': support_filter_groups,
-        'selected_support_filter': selected_support_filter,
-        'coordinator_can_edit_students': coordinator_can_edit_students,
+        'support_admin_tabs': support_admin_tabs,
+        'support_admin_visible_tab_count': len(visible_tabs),
+        'entered_report_filter_groups': entered_report_filter_groups,
+        'entered_assessments_all': entered_assessments_all,
+        'selected_entered_assessment_ids': selected_entered_assessment_ids,
+        'entered_supports_filter': entered_supports_filter,
+        'entered_support_checks': entered_support_checks,
     }
     return render(request, 'desi/coordinator_dashboard.html', context)
 
@@ -1974,51 +2040,51 @@ def coordinator_entered_csv(request):
     else:
         teacher = ''
 
-    from .report_utils import build_entered_supports_report, parse_support_filter_value
-    support_filter = request.GET.get('support', '').strip()
-    if parse_support_filter_value(support_filter) == (None, None):
-        support_filter = ''
+    from .report_utils import (
+        active_entered_report_assessments,
+        build_entered_supports_report,
+        parse_entered_support_report_filters,
+    )
+    report_assessment_list = active_entered_report_assessments()
+    column_assessments, supports_filter = parse_entered_support_report_filters(
+        request.GET,
+        report_assessment_list,
+    )
 
     report = build_entered_supports_report(
         school_state_id,
         report_year,
         teacher=teacher,
-        support_filter=support_filter,
+        column_assessments=column_assessments,
+        supports_filter=supports_filter,
     )
 
     response = HttpResponse(content_type='text/csv')
     suffix = teacher.replace(' ', '_') if teacher else 'entire_school'
     response['Content-Disposition'] = f'attachment; filename="desi_entered_supports_{school_state_id}_{report_year}_{suffix}.csv"'
     writer = csv.writer(response)
-    writer.writerow([
-        'SSID',
-        'Student Name',
-        'Grade',
-        'Teachers',
-        'CAASPP ELA',
-        'CAASPP Math',
-        'CAASPP Science',
-        'ELPAC Supports',
-        'From SEIS',
-        'Assigned Assessments',
-        'Updated By',
-        'Updated At',
-    ])
+    # Semicolon-separated supports per cell for Excel compatibility.
+    assessments = report['assessments']
+    header = ['SSID', 'Student Name', 'Grade', 'Teachers', 'Updated By', 'Updated At']
+    header.extend(
+        f"{ast.name}" + (f" ({ast.subject})" if ast.subject else '')
+        for ast in assessments
+    )
+    writer.writerow(header)
     for row in report['rows']:
-        writer.writerow([
+        line = [
             row['ssid'],
             row['student_name'],
             row['grade'],
             row['teachers'],
-            row['supports_caaspp_ela'],
-            row['supports_caaspp_math'],
-            row['supports_caaspp_science'],
-            row['supports_elpac'],
-            row['from_seis'],
-            row['completions'],
             row['updated_by'],
             row['updated_at'],
-        ])
+        ]
+        by_ast = row['supports_by_assessment_id']
+        for ast in assessments:
+            labels = [item['label'] for item in (by_ast.get(ast.id) or [])]
+            line.append('; '.join(labels))
+        writer.writerow(line)
     return response
 
 

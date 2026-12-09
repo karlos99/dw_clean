@@ -40,6 +40,9 @@
             <button type="button" @click="tab='seis'"
                     :class="tab==='seis' ? 'border-violet-600 text-violet-700' : 'border-transparent text-slate-500 hover:text-slate-800'"
                     class="shrink-0 px-3 py-2.5 border-b-2 text-xs font-bold uppercase tracking-wider whitespace-nowrap">SEIS Display</button>
+            <button type="button" @click="tab='support_admin'"
+                    :class="tab==='support_admin' ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800'"
+                    class="shrink-0 px-3 py-2.5 border-b-2 text-xs font-bold uppercase tracking-wider whitespace-nowrap">Support Admin</button>
         </nav>
     </div>
 
@@ -103,6 +106,48 @@
                         Save SEIS Display Settings
                     </button>
                 </div>
+            </div>
+        </div>
+    </form>
+
+    <!-- Support Admin page visibility -->
+    <form method="POST" action="{% url 'desi:admin_dashboard' %}" x-show="tab==='support_admin'" x-cloak class="bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="support_admin_page_settings">
+        <div class="px-6 py-4 bg-slate-900 text-white">
+            <h2 class="text-lg font-bold">Support Admin Page</h2>
+            <p class="text-[11px] text-slate-300 mt-0.5">Choose which sections appear on the Support Admin page for coordinators and project admins.</p>
+        </div>
+        <div class="p-6 space-y-4">
+            <label class="flex items-start gap-3 rounded-md border border-slate-200 px-4 py-3 cursor-pointer hover:bg-slate-50">
+                <input type="checkbox" name="show_school_access" {% if support_admin_settings.show_school_access %}checked{% endif %}
+                       class="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+                <span>
+                    <span class="block text-sm font-semibold text-slate-800">School Access</span>
+                    <span class="text-[11px] text-slate-500">Teacher editing access by school (view only vs edit).</span>
+                </span>
+            </label>
+            <label class="flex items-start gap-3 rounded-md border border-slate-200 px-4 py-3 cursor-pointer hover:bg-slate-50">
+                <input type="checkbox" name="show_assigned_assessments" {% if support_admin_settings.show_assigned_assessments %}checked{% endif %}
+                       class="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+                <span>
+                    <span class="block text-sm font-semibold text-slate-800">Assigned Assessments</span>
+                    <span class="text-[11px] text-slate-500">Completion report by assessment for a school and year.</span>
+                </span>
+            </label>
+            <label class="flex items-start gap-3 rounded-md border border-slate-200 px-4 py-3 cursor-pointer hover:bg-slate-50">
+                <input type="checkbox" name="show_entered_supports" {% if support_admin_settings.show_entered_supports %}checked{% endif %}
+                       class="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+                <span>
+                    <span class="block text-sm font-semibold text-slate-800">Entered Supports</span>
+                    <span class="text-[11px] text-slate-500">Supports entered report grouped by assessment.</span>
+                </span>
+            </label>
+            <p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded px-3 py-2">At least one section should remain enabled so coordinators can reach Support Admin.</p>
+            <div class="flex justify-end pt-2">
+                <button type="submit" class="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-xs font-semibold uppercase tracking-wider text-white bg-blue-600 hover:bg-blue-700 transition">
+                    Save Support Admin Settings
+                </button>
             </div>
         </div>
     </form>

@@ -97,6 +97,8 @@ def _clickhouse_aggregate_dataset(ds, cfg, filters, column_mappings, *,
     chart_type = cfg.get('chart_type', 'bar')
     if chart_type not in _CLICKHOUSE_AGGREGATE_CHARTS:
         return None
+    if cfg.get('weight_col'):
+        return None
     # Unique-student share charts need per-row SSIDs for the denominator.
     if cfg.get('student_share_percent') or cfg.get('one_row_per_ssid'):
         return None
@@ -485,6 +487,8 @@ def _clickhouse_aggregate_sql_dataset(ds, cfg, filters, column_mappings, *,
         return None
     chart_type = cfg.get('chart_type', 'bar')
     if chart_type not in _CLICKHOUSE_AGGREGATE_CHARTS:
+        return None
+    if cfg.get('weight_col'):
         return None
     if cfg.get('limit') not in (None, ''):
         return None

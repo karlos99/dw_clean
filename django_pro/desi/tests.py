@@ -23,6 +23,7 @@ from desi.models import (
     DesiSchoolAccess,
     DesiSeis,
     DesiSeisDisplaySettings,
+    SupportAdminPageSettings,
     StudentAccommodation,
     StudentAssessmentCompletion,
     SupportRule,
@@ -1710,6 +1711,9 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
         option = AccommodationOption.objects.create(accommodation=accommodation, name="Scientific", code="SCI")
         ela = Assessment.objects.create(name="Smarter ELA Report", subject="ELA", is_active=True)
         ela.supported_options.add(option)
+        seis_acc = Accommodation.objects.create(name="Text-to-Speech", code="TTS", tag="CAASPP")
+        seis_opt = AccommodationOption.objects.create(accommodation=seis_acc, name="Read aloud", code="TTSR")
+        ela.supported_options.add(seis_opt)
         updater = User.objects.create_user(username="up@test.com", email="up@test.com", password="password123")
         record, _ = StudentAccommodation.objects.get_or_create(
             student_annual_key=self.student.stu_annual_key,
@@ -1719,25 +1723,22 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
         record.save()
 
         with patch(
-            "desi.report_utils.seis_support_detail_for_student",
-            return_value={
-                "labels": ["Text-to-Speech: Read aloud"],
-                "labels_by_tag": {"CAASPP": ["Text-to-Speech: Read aloud"]},
-                "label_subjects": {"Text-to-Speech: Read aloud": ["ELA"]},
-                "option_ids": {999},
-                "accommodation_ids": {888},
-                "tags": {"CAASPP"},
-            },
+            "desi.report_utils._filtered_seis_option_map",
+            return_value={(ela.id, seis_acc.id): seis_opt},
         ):
-            report = build_entered_supports_report("SCH-A", "2025-2026")
+            report = build_entered_supports_report(
+                "SCH-A",
+                "2025-2026",
+                column_assessments=[ela],
+                supports_filter={ela.id: "all"},
+            )
         rows = {row["ssid"]: row for row in report["rows"]}
-        self.assertIn("Calculator: Scientific", rows["coordssid"]["supports_caaspp_ela"])
-        self.assertIn("Text-to-Speech: Read aloud (SEIS)", rows["coordssid"]["supports_caaspp_ela"])
-        self.assertEqual(rows["coordssid"]["supports_caaspp_math"], "")
-        self.assertEqual(rows["coordssid"]["supports_caaspp_science"], "")
-        self.assertEqual(rows["coordssid"]["supports_elpac"], "")
-        self.assertTrue(rows["coordssid"]["has_seis_supports"])
-        self.assertEqual(rows["coordssid"]["from_seis"], "Yes")
+        labels = [
+            item["label"]
+            for item in rows["coordssid"]["supports_by_assessment_id"][ela.id]
+        ]
+        self.assertIn("Calculator: Scientific", labels)
+        self.assertIn("Text-to-Speech: Read aloud", labels)
         self.assertEqual(rows["coordssid"]["updated_by"], "up@test.com")
 
     def test_entered_supports_report_support_filter(self):
@@ -1745,6 +1746,8 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
 
         accommodation = Accommodation.objects.create(name="Masking", code="MASK")
         option = AccommodationOption.objects.create(accommodation=accommodation, name="Covers", code="COV")
+        assessment = Assessment.objects.create(name="Masking Test", is_active=True)
+        assessment.supported_options.add(option)
         record, _ = StudentAccommodation.objects.get_or_create(
             student_annual_key=self.student.stu_annual_key,
         )
@@ -1764,7 +1767,8 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
         report = build_entered_supports_report(
             "SCH-A",
             "2025-2026",
-            support_filter=f"o{option.id}",
+            column_assessments=[assessment],
+            supports_filter={assessment.id: {("option", option.id)}},
         )
         ssids = {row["ssid"] for row in report["rows"]}
         self.assertEqual(ssids, {"coordssid"})
@@ -1778,6 +1782,8 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
         math.supported_options.add(caaspp_opt)
         elpac = Accommodation.objects.create(name="ELPAC Read", code="ELR", tag="ELPAC")
         elpac_opt = AccommodationOption.objects.create(accommodation=elpac, name="Read aloud", code="ELRO")
+        elpac_ast = Assessment.objects.create(name="ELPAC Summative Report", is_active=True)
+        elpac_ast.supported_options.add(elpac_opt)
 
         record, _ = StudentAccommodation.objects.get_or_create(
             student_annual_key=self.student.stu_annual_key
@@ -1798,19 +1804,31 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
         )
         other_record.options.add(elpac_opt)
 
-        # CAASPP supports are split by content area; ELPAC has one column.
-        report = build_entered_supports_report("SCH-A", "2025-2026")
-        rows = {row["ssid"]: row for row in report["rows"]}
-        self.assertIn("CAASPP Calc: Scientific", rows["coordssid"]["supports_caaspp_math"])
-        self.assertEqual(rows["coordssid"]["supports_caaspp_ela"], "")
-        self.assertEqual(rows["coordssid"]["supports_caaspp_science"], "")
-        self.assertEqual(rows["coordssid"]["supports_elpac"], "")
-        self.assertIn("ELPAC Read: Read aloud", rows["elpacssid"]["supports_elpac"])
-        self.assertEqual(rows["elpacssid"]["supports_caaspp_math"], "")
-
-        # Program filter narrows to students with a support in that program.
         report = build_entered_supports_report(
-            "SCH-A", "2025-2026", support_filter="program:ELPAC"
+            "SCH-A",
+            "2025-2026",
+            column_assessments=[math, elpac_ast],
+            supports_filter={math.id: "all", elpac_ast.id: "all"},
+        )
+        rows = {row["ssid"]: row for row in report["rows"]}
+        math_labels = [
+            item["label"]
+            for item in rows["coordssid"]["supports_by_assessment_id"][math.id]
+        ]
+        self.assertIn("CAASPP Calc: Scientific", math_labels)
+        self.assertEqual(rows["coordssid"]["supports_by_assessment_id"].get(elpac_ast.id), [])
+        elpac_labels = [
+            item["label"]
+            for item in rows["elpacssid"]["supports_by_assessment_id"][elpac_ast.id]
+        ]
+        self.assertIn("ELPAC Read: Read aloud", elpac_labels)
+        self.assertEqual(rows["elpacssid"]["supports_by_assessment_id"].get(math.id), [])
+
+        report = build_entered_supports_report(
+            "SCH-A",
+            "2025-2026",
+            column_assessments=[elpac_ast],
+            supports_filter={elpac_ast.id: "all"},
         )
         self.assertEqual({row["ssid"] for row in report["rows"]}, {"elpacssid"})
 
@@ -1854,12 +1872,16 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
         self.assertContains(response, "Support Admin")
         self.assertContains(response, "Teacher Editing Access by School")
 
-    def test_coordinator_entered_tab_shows_subject_columns(self):
+    def test_coordinator_entered_tab_shows_assessment_columns(self):
         from unittest.mock import patch
 
         StudataSchool.objects.create(
             dw_schoolkey=99, state_id="SCH-A", short_name="Alpha", school_name="Alpha High"
         )
+        acc = Accommodation.objects.create(name="Report Column Acc", code="RCA")
+        opt = AccommodationOption.objects.create(accommodation=acc, name="Opt A", code="OPTA")
+        assessment = Assessment.objects.create(name="Column Preview Test", subject="ELA", is_active=True)
+        assessment.supported_options.add(opt)
         coord = User.objects.create_user(username="entered@test.com", email="entered@test.com", password="password123")
         coord.roles.add(self.coordinator_role)
         coord.schools = ["SCH-A"]
@@ -1867,18 +1889,51 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
         self.client.force_login(coord)
 
         with patch("desi.report_utils.list_school_teachers", return_value=[]), \
-             patch("desi.report_utils.teacher_options_by_school", return_value={}):
+             patch("desi.report_utils.teacher_options_by_school", return_value={}), \
+             patch("desi.report_utils._filtered_seis_option_map", return_value={}):
             response = self.client.get(
                 reverse("desi:coordinator_dashboard"),
-                {"tab": "entered", "school": "SCH-A", "year": "2025-2026", "run": "1"},
+                {
+                    "tab": "entered",
+                    "school": "SCH-A",
+                    "year": "2025-2026",
+                    "run": "1",
+                    "entered_assessments": str(assessment.id),
+                    f"a{assessment.id}_supports": "all",
+                },
                 HTTP_HOST="localhost",
             )
         self.assertEqual(response.status_code, 200)
         content = response.content.decode()
-        self.assertIn("CAASPP ELA", content)
-        self.assertIn("CAASPP Math", content)
-        self.assertIn("CAASPP Science", content)
-        self.assertIn("ELPAC Supports", content)
+        self.assertIn("Column Preview Test", content)
+        self.assertIn("Report filters (by assessment)", content)
+
+    def test_support_admin_page_hides_completion_tab(self):
+        SupportAdminPageSettings.objects.update_or_create(
+            pk=1,
+            defaults={
+                "show_school_access": True,
+                "show_assigned_assessments": False,
+                "show_entered_supports": True,
+            },
+        )
+        coord = User.objects.create_user(username="hide@test.com", email="hide@test.com", password="password123")
+        coord.roles.add(self.coordinator_role)
+        coord.schools = ["SCH-A"]
+        coord.save()
+        self.client.force_login(coord)
+
+        response = self.client.get(
+            reverse("desi:coordinator_dashboard"),
+            {"tab": "completion"},
+            HTTP_HOST="localhost",
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("tab=access", response.url)
+
+        response = self.client.get(reverse("desi:coordinator_dashboard"), HTTP_HOST="localhost")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Assigned Assessments")
 
 
 class DesiMappingPreservationTests(TestCase):

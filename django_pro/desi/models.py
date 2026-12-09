@@ -371,6 +371,45 @@ class DesiSeisDisplaySettings(models.Model):
         return f"SEIS display settings ({count} assessment{suffix})"
 
 
+class SupportAdminPageSettings(models.Model):
+    """
+    Project-level toggles for which sections appear on the Support Admin
+    (coordinator) page.
+    """
+    show_school_access = models.BooleanField(
+        default=True,
+        help_text='Show the School Access tab on Support Admin.',
+    )
+    show_assigned_assessments = models.BooleanField(
+        default=True,
+        help_text='Show the Assigned Assessments tab on Support Admin.',
+    )
+    show_entered_supports = models.BooleanField(
+        default=True,
+        help_text='Show the Entered Supports tab on Support Admin.',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='desi_support_admin_page_updated',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Support Admin Page Settings'
+        verbose_name_plural = 'Support Admin Page Settings'
+
+    def __str__(self):
+        visible = sum([
+            self.show_school_access,
+            self.show_assigned_assessments,
+            self.show_entered_supports,
+        ])
+        return f"Support Admin page settings ({visible} tab(s) visible)"
+
+
 class SupportRule(models.Model):
     """
     A named demographic criteria rule. Supports attached via ``supports`` are

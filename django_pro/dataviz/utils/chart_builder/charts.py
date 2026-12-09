@@ -804,6 +804,22 @@ def _line_area_option(df, x_col, y_col, stack_col, agg, cfg, labels, fill, stack
             vm = agg_to_dict(sub, x_col)
             raw_lookup[sv] = {xv: float(vm.get(xv, 0) or 0) for xv in categories}
         totals_lookup = {cat: total_value_map.get(cat, 0) for cat in categories}
+        extra_lookup = None
+        extra_label = ''
+        extra_suffix = ''
+        tooltip_col = cfg.get('tooltip_value_col') or ''
+        if tooltip_col and tooltip_col in df.columns:
+            tooltip_agg = str(cfg.get('tooltip_value_agg') or 'sum').lower()
+            if tooltip_agg not in ('sum', 'avg', 'min', 'max', 'median'):
+                tooltip_agg = 'sum'
+            extra_adf = _agg(df, x_col, tooltip_col, tooltip_agg, stack_col, cfg=None)
+            extra_lookup = {}
+            for sv in stacks_ordered:
+                sub = extra_adf.filter(pl.col(stack_col).cast(pl.Utf8) == sv)
+                vm = agg_to_dict(sub, x_col)
+                extra_lookup[sv] = {xv: float(vm.get(xv, 0) or 0) for xv in categories}
+            extra_label = str(cfg.get('tooltip_value_label') or '')
+            extra_suffix = str(cfg.get('tooltip_value_suffix') or '')
         series = [make_series(sv, [_line_value(raw_lookup[sv], xv) for xv in categories], stacked)
                   for sv in reversed(stacks_ordered)]
         _truncate_current_year_at_last_data(series, categories, raw_lookup, cfg)
@@ -813,7 +829,9 @@ def _line_area_option(df, x_col, y_col, stack_col, agg, cfg, labels, fill, stack
                        'tooltip': {'show': cfg.get('show_tooltip', True) is not False, 'trigger': 'axis', 'axisPointer': {'type': 'shadow'},
                                    '__formatter_js__': _rich_tooltip_js(axis_cats, raw_lookup, totals_lookup, percent_decimals, percent_suffix,
                                                                         show_pct=_tooltip_show_pct(cfg), show_count=_tooltip_show_count(cfg),
-                                                                        value_pct_suffix='%' if _tooltip_value_pct(cfg) else '')}})
+                                                                        value_pct_suffix='%' if _tooltip_value_pct(cfg) else '',
+                                                                        extra_lookup=extra_lookup, extra_label=extra_label,
+                                                                        extra_suffix=extra_suffix)}})
     else:
         adf = _agg(df, x_col, y_col, agg, cfg=cfg)
         value_map = agg_to_dict(adf, x_col)

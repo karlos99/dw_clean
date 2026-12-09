@@ -411,9 +411,28 @@ def _agg(df, x_col, y_col, agg, stack_col='', agg_decimals=None, cfg=None):
         group_cols.append(stack_col)
 
     df = df.drop_nulls(subset=group_cols)
+    weight_col = str((cfg or {}).get('weight_col') or '')
 
     try:
-        if agg in ('sum', 'avg', 'min', 'max', 'median') and y_col and y_col in df.columns:
+        if (agg == 'avg' and weight_col and weight_col in df.columns
+                and y_col and y_col in df.columns):
+            dfc = df.with_columns(
+                to_numeric_expr(y_col).alias(y_col),
+                to_numeric_expr(weight_col).alias(weight_col),
+            ).drop_nulls(subset=[y_col, weight_col])
+            weighted = (
+                pl.when(pl.col(weight_col).sum() > 0)
+                .then(
+                    (pl.col(y_col) * pl.col(weight_col)).sum()
+                    / pl.col(weight_col).sum()
+                )
+                .otherwise(None)
+                .alias('_value')
+            )
+            result = dfc.group_by(group_cols).agg(weighted)
+            if agg_decimals is not None:
+                result = result.with_columns(pl.col('_value').round(agg_decimals))
+        elif agg in ('sum', 'avg', 'min', 'max', 'median') and y_col and y_col in df.columns:
             dfc = df.with_columns(to_numeric_expr(y_col).alias(y_col))
             dfc = dfc.drop_nulls(subset=[y_col])
             agg_exprs = {
@@ -1318,13 +1337,17 @@ def _tooltip_value_pct(cfg: dict) -> bool:
 def _rich_tooltip_js(categories: list, raw_lookup: dict, totals_lookup: dict,
                      percent_decimals: int, percent_suffix: str,
                      show_pct: bool = True, show_count: bool = True,
-                     value_pct_suffix: str = '') -> str:
+                     value_pct_suffix: str = '',
+                     extra_lookup: dict | None = None,
+                     extra_label: str = '',
+                     extra_suffix: str = '') -> str:
     """Return a JS axis-tooltip formatter that shows count + % + (n=total) per category.
 
     ``categories``    – list of original full categories
     ``raw_lookup``    – {series_name: {category: raw_value}}
     ``totals_lookup`` – {category: total_count}
     ``value_pct_suffix`` – when '%', appends '%' after the raw value (for avg % data)
+    ``extra_lookup``  – optional {series_name: {category: value}} shown as a secondary measure
     """
     zero_pct = "'" + ('0.' + ('0' * percent_decimals) if percent_decimals else '0') + "'"
     count_line = (
@@ -1340,12 +1363,22 @@ def _rich_tooltip_js(categories: list, raw_lookup: dict, totals_lookup: dict,
         if show_pct else ""
     )
     val_display = f"cnt + '{value_pct_suffix}'" if value_pct_suffix else "cnt"
+    extra_decl = f"  var extraLookup = {json.dumps(extra_lookup or {})};"
+    extra_fragment = ""
+    if extra_lookup:
+        extra_fragment = (
+            "    var extra = (extraLookup[d.seriesName] || {})[cat];"
+            "    if (extra !== undefined && extra !== null)"
+            f" html += ' <span style=\"color:#999\">(' + {json.dumps(str(extra_label))}"
+            f" + ': ' + extra + {json.dumps(str(extra_suffix))} + ')</span>';"
+        )
     return (
         "function(params) {"
         "  if (!Array.isArray(params)) params = [params];"
         f"  var cats = {json.dumps(categories)};"
         f"  var rawLookup = {json.dumps(raw_lookup)};"
         f"  var totals = {json.dumps(totals_lookup)};"
+        f"{extra_decl}"
         "  var dataIdx = params[0].dataIndex;"
         "  var cat = (cats && dataIdx !== undefined && cats[dataIdx]) ? cats[dataIdx] : (params[0].name || '');"
         "  var total = totals[cat] || 0;"
@@ -1356,6 +1389,7 @@ def _rich_tooltip_js(categories: list, raw_lookup: dict, totals_lookup: dict,
         "    var cnt = (rawLookup[d.seriesName] || {})[cat] || 0;"
         f"{pct_calc}"
         f"    html += '<br/>' + d.marker + ' ' + d.seriesName + ': <b>' + {val_display} + '</b>'{pct_fragment}"
+        f"{extra_fragment}"
         "  }"
         "  return html;"
         "}"

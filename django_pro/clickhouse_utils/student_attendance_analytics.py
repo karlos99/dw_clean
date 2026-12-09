@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -159,6 +160,35 @@ def load_instructional_weeks_by_school_year(
     return weeks
 
 
+def load_instructional_dates_by_school_year(
+    *,
+    as_of: date | None = None,
+) -> dict[str, list[date]]:
+    """Sorted instructional calendar dates per school year, capped at ``as_of``."""
+    as_of = as_of or date.today()
+    out: dict[str, list[date]] = {}
+    try:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT school_year_label, calendar_date
+                FROM dw_cal
+                WHERE trim(coalesce(is_instructional_day, '')) = '1'
+                  AND calendar_date IS NOT NULL
+                  AND trim(calendar_date) != ''
+                ORDER BY school_year_label, calendar_date
+                """
+            )
+            for sy_raw, day_raw in cur.fetchall():
+                sy = str(sy_raw or '').strip()
+                day = _parse_date(str(day_raw or ''))
+                if sy and day is not None and day <= as_of:
+                    out.setdefault(sy, []).append(day)
+    except Exception:
+        return {}
+    return out
+
+
 def _finalize_week(
     week_int: int,
     week_start_s: str,
@@ -214,6 +244,8 @@ def _fetch_attendance_students_sql() -> str:
             sa.ssid,
             sa.school_year,
             sa.absence_dates,
+            sa.days_enrolled,
+            se.enter_date,
             cs.student_name,
             cs.grade,
             cs.school,
@@ -221,6 +253,15 @@ def _fetch_attendance_students_sql() -> str:
             cs.status
         FROM student_attendance sa
         INNER JOIN current_student cs ON {join}
+        LEFT JOIN (
+            SELECT
+                ssid,
+                school_year,
+                min(enter_date) AS enter_date
+            FROM student_enroll
+            WHERE ssid IS NOT NULL AND trim(ssid) != ''
+            GROUP BY ssid, school_year
+        ) se ON se.ssid = sa.ssid AND se.school_year = sa.school_year
         WHERE cs.status = 'Active'
           AND sa.school_year IS NOT NULL
           AND trim(sa.school_year) != ''
@@ -231,11 +272,17 @@ def build_analytics_student_attendance_weekly_rows(
     *,
     weeks_by_sy: dict[str, list[_InstructionalWeek]] | None = None,
     dw_cal_lookup: dict[tuple[str, str], dict] | None = None,
+    instructional_dates_by_sy: dict[str, list[date]] | None = None,
     as_of: date | None = None,
 ) -> list[tuple]:
     """One row per (student, school_year, instructional week) with cumulative attendance %."""
     weeks_by_sy = weeks_by_sy if weeks_by_sy is not None else load_instructional_weeks_by_school_year(as_of=as_of)
     cal_lookup = dw_cal_lookup if dw_cal_lookup is not None else load_dw_cal_lookup()
+    instr_dates_by_sy = (
+        instructional_dates_by_sy
+        if instructional_dates_by_sy is not None
+        else load_instructional_dates_by_school_year(as_of=as_of)
+    )
 
     out: list[tuple] = []
     sql = _fetch_attendance_students_sql()
@@ -246,6 +293,8 @@ def build_analytics_student_attendance_weekly_rows(
             ssid,
             school_year,
             absence_raw,
+            days_enrolled_raw,
+            enter_raw,
             student_name,
             grade,
             school,
@@ -256,23 +305,58 @@ def build_analytics_student_attendance_weekly_rows(
             week_rows = weeks_by_sy.get(sy)
             if not week_rows:
                 continue
+            enter = _parse_date(str(enter_raw or '')) if enter_raw else None
+            try:
+                days_enrolled = int(float(str(days_enrolled_raw or '').strip() or 0))
+            except (TypeError, ValueError):
+                days_enrolled = 0
             absence_dates = _parse_absence_dates(absence_raw)
             absence_on_instr = sorted(
-                d for d in absence_dates if (sy, d) in cal_lookup
+                d for d in (
+                    _parse_date(x)
+                    for x in absence_dates
+                    if (sy, x) in cal_lookup
+                )
+                if d is not None
             )
+            instr_dates = instr_dates_by_sy.get(sy) or []
             abs_idx = 0
             cum_abs = 0
             ssid_s = str(ssid or '').strip()
             sak = str(stu_annual_key or '').strip()
             for wk in week_rows:
-                end_s = wk.week_end_date
-                while abs_idx < len(absence_on_instr) and absence_on_instr[abs_idx] <= end_s:
-                    cum_abs += 1
-                    abs_idx += 1
-                denom = wk.cumulative_instructional_days
+                week_end = _parse_date(wk.week_end_date)
+                if week_end is None:
+                    continue
+                if enter is not None and week_end < enter:
+                    continue
+                denom_end = week_end
+
+                if instr_dates:
+                    start_idx = bisect_left(instr_dates, enter) if enter else 0
+                    end_idx = bisect_right(instr_dates, denom_end)
+                    denom = max(0, end_idx - start_idx)
+                    abs_start = bisect_left(absence_on_instr, enter) if enter else 0
+                    cum_abs = max(
+                        0,
+                        bisect_right(absence_on_instr, week_end) - abs_start,
+                    )
+                else:
+                    # Fallback when the calendar dates are unavailable.
+                    while (
+                        abs_idx < len(absence_on_instr)
+                        and absence_on_instr[abs_idx] <= week_end
+                    ):
+                        cum_abs += 1
+                        abs_idx += 1
+                    denom = wk.cumulative_instructional_days
+
                 if denom <= 0:
                     continue
+                if days_enrolled > 0:
+                    denom = min(denom, days_enrolled)
                 rate = round(100.0 * (denom - cum_abs) / denom, 2)
+                rate = max(0.0, min(100.0, rate))
                 out.append((
                     ssid_s,
                     sak,

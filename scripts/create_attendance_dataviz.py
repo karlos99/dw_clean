@@ -153,6 +153,9 @@ YEAR_LINE_COLORS = {
     '2026-2027': '#59a14f',
 }
 
+YEAR_ATTENDANCE_SHADES = ['#a0cbe8', '#4e79a7', '#1f4e79']
+YEAR_ABSENCE_SHADES = ['#f2a3a5', '#e15759', '#a83234']
+
 ATTENDANCE_Y_BANDS = [
     {'y0': 96, 'y1': 100, 'color': 'rgba(89, 161, 79, 0.35)'},
     {'y0': 87, 'y1': 96, 'color': 'rgba(237, 201, 72, 0.35)'},
@@ -259,6 +262,144 @@ INNER JOIN student_attendance AS sa
 ARRAY JOIN JSONExtractArrayRaw(assumeNotNull(sa.absence_dates)) AS ev
 WHERE JSONExtractString(ev, 'date') >= coalesce(w.week_start_date, '')
   AND JSONExtractString(ev, 'date') <= coalesce(w.week_end_date, '')
+"""
+
+_WEEKLY_ABSENCE_COLUMNS = [
+    'school_year',
+    'school',
+    'grade_label',
+    'school_week',
+    'measure',
+    'value',
+    'tooltip_value',
+    'record_count',
+]
+
+# Long format, one row per school year, school, grade, instructional week, and
+# measure: the attendance rate for that group/week plus the running total of
+# absences up to that week. School and grade are kept so page filters can
+# recompute both measures for the filtered subset.
+_WEEKLY_ABSENCE_SQL = """
+WITH attendance_weekly AS (
+    SELECT
+        school_year,
+        coalesce(school, '') AS school,
+        coalesce(grade_label, '') AS grade_label,
+        school_week,
+        round(avg(attendance_rate_week), 2) AS attendance_rate_week,
+        count() AS record_count
+    FROM analytics_student_attendance_weekly
+    WHERE status = 'Active'
+    GROUP BY school_year, school, grade_label, school_week
+),
+absence_weekly AS (
+    SELECT
+        w.school_year AS school_year,
+        coalesce(w.school, '') AS school,
+        coalesce(w.grade_label, '') AS grade_label,
+        w.school_week AS school_week,
+        toFloat64(count()) AS absence_count
+    FROM analytics_student_attendance_weekly AS w
+    INNER JOIN student_attendance AS sa
+        ON sa.ssid = w.ssid AND sa.school_year = w.school_year
+    ARRAY JOIN JSONExtractArrayRaw(assumeNotNull(sa.absence_dates)) AS ev
+    WHERE w.status = 'Active'
+      AND JSONExtractString(ev, 'date') >= coalesce(w.week_start_date, '')
+      AND JSONExtractString(ev, 'date') <= coalesce(w.week_end_date, '')
+    GROUP BY w.school_year, school, grade_label, w.school_week
+),
+weekly AS (
+    SELECT
+        a.school_year AS school_year,
+        a.school AS school,
+        a.grade_label AS grade_label,
+        a.school_week AS school_week,
+        a.attendance_rate_week AS attendance_rate_week,
+        a.record_count AS record_count,
+        sum(coalesce(b.absence_count, 0.0)) OVER (
+            PARTITION BY a.school_year, a.school, a.grade_label
+            ORDER BY a.school_week
+        ) AS cumulative_absences
+    FROM attendance_weekly AS a
+    LEFT JOIN absence_weekly AS b
+        ON b.school_year = a.school_year
+       AND b.school = a.school
+       AND b.grade_label = a.grade_label
+       AND b.school_week = a.school_week
+)
+SELECT
+    school_year,
+    school,
+    grade_label,
+    school_week,
+    'Attendance Rate' AS measure,
+    attendance_rate_week AS value,
+    cumulative_absences AS tooltip_value,
+    record_count
+FROM weekly
+UNION ALL
+SELECT
+    school_year,
+    school,
+    grade_label,
+    school_week,
+    'Cumulative Absences' AS measure,
+    cumulative_absences AS value,
+    attendance_rate_week AS tooltip_value,
+    record_count
+FROM weekly
+"""
+
+_ATTENDANCE_DRILL_COLUMNS = [
+    'ssid',
+    'student_name',
+    'school_year',
+    'school',
+    'grade_label',
+    'school_week',
+    'weekly_absences',
+    'cumulative_absences',
+    'attendance_rate',
+]
+
+# Student-level drill source: one row per student and week with at least one
+# absence, carrying that student's cumulative absences through the week and
+# their attendance rate.
+_ATTENDANCE_DRILL_SQL = """
+WITH absence_weekly AS (
+    SELECT
+        w.ssid AS ssid,
+        w.student_name AS student_name,
+        w.school_year AS school_year,
+        coalesce(w.school, '') AS school,
+        coalesce(w.grade_label, '') AS grade_label,
+        w.school_week AS school_week,
+        round(any(w.attendance_rate_week), 2) AS attendance_rate,
+        toFloat64(count()) AS weekly_absences
+    FROM analytics_student_attendance_weekly AS w
+    INNER JOIN student_attendance AS sa
+        ON sa.ssid = w.ssid AND sa.school_year = w.school_year
+    ARRAY JOIN JSONExtractArrayRaw(assumeNotNull(sa.absence_dates)) AS ev
+    WHERE w.status = 'Active'
+      AND JSONExtractString(ev, 'date') >= coalesce(w.week_start_date, '')
+      AND JSONExtractString(ev, 'date') <= coalesce(w.week_end_date, '')
+    GROUP BY
+        w.ssid, w.student_name, w.school_year, w.school, w.grade_label,
+        w.school_week
+)
+SELECT
+    ssid,
+    student_name,
+    school_year,
+    school,
+    grade_label,
+    school_week,
+    weekly_absences,
+    sum(weekly_absences) OVER (
+        PARTITION BY ssid, school_year ORDER BY school_week
+    ) AS cumulative_absences,
+    attendance_rate
+FROM absence_weekly
 """
 
 
@@ -469,6 +610,29 @@ DATASET_SPECS = [
         'status_filter': ['Active'],
     },
     {
+        'name': f'{PREFIX} Weekly Attendance and Cumulative Absences',
+        'description': (
+            'Long format: one row per school year, school, grade, instructional '
+            'week, and measure. The measure is either the attendance rate for '
+            'the week (two decimals) or the running total of absences from the '
+            'start of that school year through the week. Keeping school and '
+            'grade lets page filters recompute both measures for the filtered '
+            'students.'
+        ),
+        'columns': _WEEKLY_ABSENCE_COLUMNS,
+        'sql': _WEEKLY_ABSENCE_SQL,
+    },
+    {
+        'name': f'{PREFIX} Student Absences by Week',
+        'description': (
+            'Student-level drill source: one row per student and instructional '
+            'week with at least one absence, including the week absences, the '
+            'running total through that week, and the attendance rate.'
+        ),
+        'columns': _ATTENDANCE_DRILL_COLUMNS,
+        'sql': _ATTENDANCE_DRILL_SQL,
+    },
+    {
         'name': f'{PREFIX} Absence Events by Week',
         'description': (
             'One row per absence event from the student_attendance absence_dates '
@@ -547,6 +711,95 @@ CHART_SPECS = [
             truncate_current_year_at_last_data=True,
             color_map=YEAR_LINE_COLORS,
             y_band_zones=ATTENDANCE_Y_BANDS,
+            legend_pos='bottom',
+        ),
+    },
+    {
+        'name': f'{PREFIX} Cumulative Absences by Week',
+        'chart_type': 'line',
+        'dataset': f'{PREFIX} Weekly Attendance and Cumulative Absences',
+        'source_filters': {'measure': ['Cumulative Absences']},
+        'recent_years': True,
+        'recent_years_colors': 'absence',
+        'drill_dataset': f'{PREFIX} Student Absences by Week',
+        'drill_columns': _ATTENDANCE_DRILL_COLUMNS,
+        'drill_through_filter_map': {
+            'x_col': 'school_week',
+            'series_col': 'school_year',
+        },
+        'column_defs': {
+            'school_week': 'Instructional Week',
+            'value': 'Cumulative Absences',
+            'school_year': 'School Year',
+        },
+        'config': _base_cfg(
+            'line', 'Cumulative Absences by Week (Last 3 School Years)',
+            x_col='school_week',
+            y_col='value',
+            stack_col='school_year',
+            series_col='school_year',
+            agg='sum',
+            sort_col='__manual__',
+            category_order=INSTRUCTIONAL_WEEK_ORDER,
+            skip_page_filters=['school_year'],
+            drill_skip_source_filters=['measure'],
+            show_grid=True,
+            data_labels=False,
+            show_points=True,
+            smooth=False,
+            sparse_series=True,
+            zero_as_gap=True,
+            connect_nulls=True,
+            tooltip_show_count=False,
+            y_axis_min=0,
+            legend_pos='bottom',
+        ),
+    },
+    {
+        'name': f'{PREFIX} Attendance Rate by Week',
+        'chart_type': 'line',
+        'dataset': f'{PREFIX} Weekly Attendance and Cumulative Absences',
+        'source_filters': {'measure': ['Attendance Rate']},
+        'recent_years': True,
+        'recent_years_colors': 'attendance',
+        'drill_dataset': f'{PREFIX} Student Absences by Week',
+        'drill_columns': _ATTENDANCE_DRILL_COLUMNS,
+        'drill_through_filter_map': {
+            'x_col': 'school_week',
+            'series_col': 'school_year',
+        },
+        'column_defs': {
+            'school_week': 'Instructional Week',
+            'value': '% Attendance',
+            'school_year': 'School Year',
+        },
+        'config': _base_cfg(
+            'line', 'Attendance Rate by Week (Last 3 School Years)',
+            x_col='school_week',
+            y_col='value',
+            stack_col='school_year',
+            series_col='school_year',
+            agg='avg',
+            weight_col='record_count',
+            agg_decimals=2,
+            sort_col='__manual__',
+            category_order=INSTRUCTIONAL_WEEK_ORDER,
+            skip_page_filters=['school_year'],
+            drill_skip_source_filters=['measure'],
+            show_grid=True,
+            data_labels=False,
+            show_points=True,
+            smooth=False,
+            sparse_series=True,
+            zero_as_gap=True,
+            connect_nulls=True,
+            tooltip_show_pct=False,
+            tooltip_show_count=False,
+            tooltip_value_col='tooltip_value',
+            tooltip_value_agg='sum',
+            tooltip_value_label='Absences',
+            y_axis_min=85,
+            y_axis_max=100,
             legend_pos='bottom',
         ),
     },
@@ -832,6 +1085,12 @@ PAGE_SPEC = {
             {'chart': f'{PREFIX} Weekly Attendance Trend', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
         ]},
         {'sections': [
+            {'chart': f'{PREFIX} Cumulative Absences by Week', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
+        ]},
+        {'sections': [
+            {'chart': f'{PREFIX} Attendance Rate by Week', 'gs_x': 0, 'gs_w': 12, 'gs_h': 9},
+        ]},
+        {'sections': [
             {'chart': f'{PREFIX} Share by Absence Level', 'gs_x': 0, 'gs_w': 12, 'gs_h': 7},
         ]},
         {'sections': [
@@ -960,12 +1219,18 @@ def upsert_chart(spec, datasets, owner):
     if not spec['name'].startswith(PREFIX):
         raise SystemExit(f'Refusing to write a chart outside the attendance set: {spec["name"]}')
     dataset = datasets[spec['dataset']]
+    config = dict(spec['config'])
+    drill_dataset_name = spec.get('drill_dataset')
+    if drill_dataset_name:
+        drill_dataset = datasets.get(drill_dataset_name)
+        if drill_dataset:
+            config['drill_dataset_id'] = drill_dataset.pk
     chart, _ = SavedChart.objects.update_or_create(
         name=spec['name'],
         owner=owner,
         defaults={
             'chart_type': spec['chart_type'],
-            'config': spec['config'],
+            'config': config,
             'source_type': SavedChart.SOURCE_DATASET,
             'source_id': dataset.pk,
             'source_sql': '',
@@ -1109,7 +1374,22 @@ def main():
     for spec in CHART_SPECS:
         item = dict(spec)
         if item.pop('recent_years', False) and recent_years:
-            item['source_filters'] = {'school_year': recent_years}
+            item['source_filters'] = {
+                **(item.get('source_filters') or {}),
+                'school_year': recent_years,
+            }
+        shade_key = item.pop('recent_years_colors', None)
+        if shade_key and recent_years:
+            shades = (
+                YEAR_ABSENCE_SHADES
+                if shade_key == 'absence'
+                else YEAR_ATTENDANCE_SHADES
+            )
+            color_map = {
+                year: shades[idx % len(shades)]
+                for idx, year in enumerate(recent_years)
+            }
+            item['config'] = {**item['config'], 'color_map': color_map}
         chart_specs.append(item)
 
     datasets = {spec['name']: upsert_dataset(spec, owner) for spec in DATASET_SPECS}

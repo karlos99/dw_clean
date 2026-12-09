@@ -155,9 +155,6 @@ from collections import defaultdict
 
 from django.db import DatabaseError, transaction
 
-from desi.seis_data import seis_support_detail_for_student
-
-
 def schedule_roster_keys(school_year, school_state_id, staff_name, student_keys=None):
     """
     Student annual keys on a staff member's schedule for a school/year.
@@ -335,18 +332,203 @@ def student_has_support_filter(record, seis_detail, filter_kind, filter_id):
     return True
 
 
-def build_entered_supports_report(school_state_id, school_year, teacher=None, support_filter=''):
+def active_entered_report_assessments():
+    """Active assessments that have at least one supported option (report columns)."""
+    from desi.models import Assessment
+
+    assessments = list(
+        Assessment.objects.filter(is_active=True)
+        .prefetch_related('supported_options__accommodation')
+        .order_by('order', 'name', 'id')
+    )
+    return [ast for ast in assessments if ast.supported_options.exists()]
+
+
+def build_entered_support_report_filter_context():
     """
-    Per-student supports for the coordinator export: DESI-entered options and
-    direct supports, plus read-only SEIS-mapped supports (labeled ``(SEIS)``).
-    Also includes completion names and last update metadata. Optionally scoped
-    to a teacher's roster.
+    Assessment-grouped support choices for the Entered Supports report filters.
     """
-    from desi.models import Accommodation, AccommodationOption, StudentAccommodation, StudentAssessmentCompletion
-    from desi.views import active_default_rules_by_support, batch_default_support_locks
+    groups = []
+    for ast in active_entered_report_assessments():
+        options = []
+        seen_option_ids = set()
+        accommodations_without_options = {}
+        for opt in ast.supported_options.all().select_related('accommodation'):
+            acc = opt.accommodation
+            if opt.id not in seen_option_ids:
+                seen_option_ids.add(opt.id)
+                options.append({
+                    'value': f'o{opt.id}',
+                    'label': f'{acc.name} — {opt.name}',
+                })
+            accommodations_without_options[acc.id] = acc
+        for acc in accommodations_without_options.values():
+            if not acc.options.exists():
+                options.append({
+                    'value': f'a{acc.id}',
+                    'label': acc.name,
+                })
+        groups.append({
+            'assessment': ast,
+            'assessment_id': ast.id,
+            'label': f'{ast.name}' + (f' — {ast.subject}' if ast.subject else ''),
+            'options': sorted(options, key=lambda o: o['label'].casefold()),
+        })
+    return groups
+
+
+def parse_entered_support_report_filters(query_params, report_assessments):
+    """
+    Parse GET parameters for the assessment-grouped entered supports report.
+
+    ``entered_assessments``: repeated assessment ids or ``all``.
+    Per assessment ``a<id>_supports``: ``all`` or repeated ``o*`` / ``a*`` tokens.
+  """
+    available_ids = {ast.id for ast in report_assessments}
+    id_by_ast = {ast.id: ast for ast in report_assessments}
+    raw_assessments = query_params.getlist('entered_assessments')
+
+    if not raw_assessments or raw_assessments == ['all'] or 'all' in raw_assessments:
+        assessment_ids = [ast.id for ast in report_assessments]
+    else:
+        assessment_ids = []
+        for raw in raw_assessments:
+            if str(raw).isdigit():
+                ast_id = int(raw)
+                if ast_id in available_ids:
+                    assessment_ids.append(ast_id)
+
+    supports_by_assessment = {}
+    for ast_id in assessment_ids:
+        param = f'a{ast_id}_supports'
+        vals = query_params.getlist(param)
+        if 'all' in vals or not vals:
+            supports_by_assessment[ast_id] = 'all'
+            continue
+        tokens = set()
+        for raw in vals:
+            kind, token_id = parse_support_filter_value(raw)
+            if kind in ('option', 'accommodation'):
+                tokens.add((kind, token_id))
+        supports_by_assessment[ast_id] = tokens if tokens else 'all'
+
+    column_assessments = [id_by_ast[i] for i in assessment_ids if i in id_by_ast]
+    return column_assessments, supports_by_assessment
+
+
+def _student_matches_entered_support_filter(supports_by_assessment_id, supports_filter):
+    """True if the student has a selected support on at least one filtered assessment."""
+    for ast_id, filter_spec in supports_filter.items():
+        items = supports_by_assessment_id.get(ast_id) or []
+        if filter_spec == 'all':
+            if items:
+                return True
+            continue
+        for item in items:
+            if (item['kind'], item['id']) in filter_spec:
+                return True
+    return False
+
+
+def _effective_support_items_for_assessment(
+    student,
+    assessment,
+    all_assessments,
+    record,
+    default_locks,
+    hidden_ids,
+    seis_option_map,
+):
+    """
+    Supports effectively selected for one student on one assessment (workspace/export rules).
+    """
+    from desi.views import build_effective_assessment_criteria, check_criteria
+
+    eligible, _failed = check_criteria(
+        build_effective_assessment_criteria(assessment, all_assessments),
+        student,
+    )
+    if not eligible:
+        return []
+
+    selected_option_ids = set()
+    direct_support_ids = set()
+    if record:
+        selected_option_ids.update(record.options.values_list('id', flat=True))
+        direct_support_ids.update(record.selected_accommodations.values_list('id', flat=True))
+    selected_option_ids.update(default_locks.get('option_ids') or set())
+    direct_support_ids.update(default_locks.get('direct_support_ids') or set())
+
+    for (ast_id, _acc_id), opt in (seis_option_map or {}).items():
+        if ast_id == assessment.id:
+            selected_option_ids.add(opt.id)
+
+    supports = {}
+    for opt in assessment.supported_options.all().select_related('accommodation'):
+        acc = opt.accommodation
+        if acc.id in hidden_ids:
+            continue
+        supports.setdefault(acc.id, {'support': acc, 'options': []})
+        supports[acc.id]['options'].append(opt)
+
+    items = []
+    seen = set()
+    for acc_id, entry in supports.items():
+        support = entry['support']
+        selected_opt = next((o for o in entry['options'] if o.id in selected_option_ids), None)
+        if selected_opt:
+            prefix = f'{support.name}: ' if support.name else ''
+            label = f'{prefix}{selected_opt.name}'
+            key = ('option', selected_opt.id)
+        elif acc_id in direct_support_ids:
+            label = support.name or ''
+            key = ('accommodation', acc_id)
+        else:
+            continue
+        label_key = label.casefold()
+        if label_key in seen:
+            continue
+        seen.add(label_key)
+        items.append({'kind': key[0], 'id': key[1], 'label': label})
+
+    items.sort(key=lambda x: x['label'].casefold())
+    return items
+
+
+def build_entered_supports_report(
+    school_state_id,
+    school_year,
+    teacher=None,
+    *,
+    column_assessments=None,
+    supports_filter=None,
+):
+    """
+    Per-student supports for the Support Admin Entered Supports report, grouped
+    by assessment. Only students matching the assessment/support filter are
+    included. Optionally scoped to a teacher's roster.
+    """
+    from desi.models import Assessment, StudentAccommodation
+    from desi.seis_data import _filtered_seis_option_map
+    from desi.views import (
+        active_default_rules_by_support,
+        batch_default_support_locks,
+        hidden_from_student_list_ids,
+        hidden_support_ids,
+    )
     from studata.models import CurrentStudent
 
-    filter_kind, filter_id = parse_support_filter_value(support_filter)
+    report_assessments = list(column_assessments or active_entered_report_assessments())
+    supports_filter = supports_filter or {
+        ast.id: 'all' for ast in report_assessments
+    }
+
+    empty = {
+        'students': [],
+        'rows': [],
+        'total': 0,
+        'assessments': report_assessments,
+    }
 
     students_qs = CurrentStudent.objects.filter(
         school_year=school_year,
@@ -354,8 +536,6 @@ def build_entered_supports_report(school_state_id, school_year, teacher=None, su
     ).order_by('student_name', 'stu_annual_key')
 
     if teacher:
-        # Match the teacher's own DESI roster exactly (schedule-based) so the
-        # coordinator's per-teacher report shows the same students/counts.
         roster_keys = set(
             schedule_roster_keys(
                 school_year, school_state_id, teacher,
@@ -363,7 +543,7 @@ def build_entered_supports_report(school_state_id, school_year, teacher=None, su
             )
         )
         if not roster_keys:
-            return {'students': [], 'rows': [], 'total': 0}
+            return empty
         students_qs = students_qs.filter(stu_annual_key__in=roster_keys)
 
     students = list(students_qs)
@@ -376,158 +556,60 @@ def build_entered_supports_report(school_state_id, school_year, teacher=None, su
         .select_related('updated_by')
         .prefetch_related(
             'options__accommodation',
-            'options__assessments',
-            'selected_accommodations__options__assessments',
+            'selected_accommodations',
         )
     }
 
-    completed_map = {}
-    if keys:
-        for key, assessment_name in (
-            StudentAssessmentCompletion.objects.filter(
-                student_annual_key__in=keys,
-                is_completed=True,
-            ).values_list('student_annual_key', 'assessment__name')
-        ):
-            completed_map.setdefault(key, []).append(assessment_name)
-
-    # Report columns: (row key, program tag, subject filter). CAASPP supports are
-    # split by content area (ELA / Math / Science); a support that applies to
-    # several areas is listed under each. ELPAC keeps a single column.
-    columns = [
-        ('supports_caaspp_ela', 'CAASPP', 'ELA'),
-        ('supports_caaspp_math', 'CAASPP', 'Math'),
-        ('supports_caaspp_science', 'CAASPP', 'Science'),
-        ('supports_elpac', 'ELPAC', None),
-    ]
-    column_tags = {tag for _key, tag, _subject in columns}
-
-    def _option_subjects(option):
-        return {
-            (ast.subject or '').strip()
-            for ast in option.assessments.all()
-            if (ast.subject or '').strip()
-        }
-
-    def _direct_support_subjects(acc):
-        subjects = set()
-        for option in acc.options.all():
-            subjects |= _option_subjects(option)
-        return subjects
-
+    all_assessments = list(Assessment.objects.prefetch_related('criteria', 'supported_options'))
     default_rules_by_support = active_default_rules_by_support()
     default_locks_by_key = batch_default_support_locks(students, default_rules_by_support)
-    default_option_ids = set()
-    for support_rules in default_rules_by_support.values():
-        for rule in support_rules:
-            default_option_ids.update(opt.id for opt in rule.options.all())
-    default_options_by_id = {
-        opt.id: opt
-        for opt in AccommodationOption.objects.filter(id__in=default_option_ids)
-        .select_related('accommodation')
-        .prefetch_related('assessments')
-    }
-    direct_default_support_ids = set()
-    for support_rules in default_rules_by_support.values():
-        for rule in support_rules:
-            if not list(rule.options.all()):
-                direct_default_support_ids.add(rule.support_id)
-    direct_default_accs = {
-        acc.id: acc
-        for acc in Accommodation.objects.filter(id__in=direct_default_support_ids)
-        .prefetch_related('options__assessments')
-    }
+    list_hidden_from_list = hidden_from_student_list_ids()
 
     rows = []
     for student in students:
         record = records.get(student.stu_annual_key)
-        supports_by_col = {key: [] for key, _tag, _subject in columns}
-        manual_keys_by_col = {key: set() for key, _tag, _subject in columns}
-
-        def _add_support(raw_tag, subjects, label):
-            tag = (raw_tag or '').strip().upper()
-            label_key = label.casefold()
-            subjects = {(s or '').strip() for s in (subjects or set()) if (s or '').strip()}
-            for key, col_tag, col_subject in columns:
-                if tag != col_tag:
-                    continue
-                # Unknown subject (no mapping) falls into every column for the tag.
-                if col_subject and subjects and col_subject not in subjects:
-                    continue
-                if label_key in manual_keys_by_col[key]:
-                    continue
-                supports_by_col[key].append(label)
-                manual_keys_by_col[key].add(label_key)
-
-        if record:
-            for option in record.options.all():
-                prefix = f"{option.accommodation.name}: " if option.accommodation else ''
-                _add_support(
-                    getattr(option.accommodation, 'tag', '') if option.accommodation else '',
-                    _option_subjects(option),
-                    f"{prefix}{option.name}",
-                )
-            for acc in record.selected_accommodations.all():
-                _add_support(acc.tag, _direct_support_subjects(acc), acc.name)
-
         default_locks = default_locks_by_key.get(student.stu_annual_key, {})
-        for opt_id in default_locks.get('option_ids') or ():
-            option = default_options_by_id.get(opt_id)
-            if not option:
-                continue
-            prefix = f"{option.accommodation.name}: " if option.accommodation else ''
-            _add_support(
-                getattr(option.accommodation, 'tag', '') if option.accommodation else '',
-                _option_subjects(option),
-                f"{prefix}{option.name}",
-            )
-        for acc_id in default_locks.get('direct_support_ids') or ():
-            acc = direct_default_accs.get(acc_id)
-            if acc:
-                _add_support(acc.tag, _direct_support_subjects(acc), acc.name)
+        hidden_ids = hidden_support_ids(student) | list_hidden_from_list
+        seis_option_map = _filtered_seis_option_map(student)
 
-        seis_detail = seis_support_detail_for_student(student)
-        seis_labels = seis_detail['labels']
-        if filter_kind and not student_has_support_filter(record, seis_detail, filter_kind, filter_id):
+        supports_by_assessment_id = {}
+        for assessment in report_assessments:
+            items = _effective_support_items_for_assessment(
+                student,
+                assessment,
+                all_assessments,
+                record,
+                default_locks,
+                hidden_ids,
+                seis_option_map,
+            )
+            supports_by_assessment_id[assessment.id] = items
+
+        if not _student_matches_entered_support_filter(
+            supports_by_assessment_id,
+            supports_filter,
+        ):
             continue
 
-        labels_by_tag = seis_detail.get('labels_by_tag') or {}
-        label_subjects = seis_detail.get('label_subjects') or {}
-        for tag in column_tags:
-            for label in labels_by_tag.get(tag, []):
-                _add_support(
-                    tag,
-                    set(label_subjects.get(label) or []),
-                    f"{label} (SEIS)",
-                )
-
-        combined = []
-        seen_combined = set()
-        for key, _tag, _subject in columns:
-            for label in supports_by_col[key]:
-                if label.casefold() not in seen_combined:
-                    seen_combined.add(label.casefold())
-                    combined.append(label)
-
-        completions = sorted(completed_map.get(student.stu_annual_key, []))
         updater = record.updated_by if record else None
-        has_seis = bool(seis_labels)
         teacher_names = teacher_map.get(student.stu_annual_key, [])
-        row = {
+        rows.append({
             'stu_annual_key': student.stu_annual_key,
             'ssid': student.ssid or '',
             'student_name': student.student_name or '',
             'grade': student.grade or '',
             'teachers': ', '.join(teacher_names),
-            'supports': '; '.join(combined),
-            'has_seis_supports': has_seis,
-            'from_seis': 'Yes' if has_seis else 'No',
-            'completions': ', '.join(completions),
+            'supports_by_assessment_id': supports_by_assessment_id,
             'updated_by': (updater.name or updater.email) if updater else '',
-            'updated_at': record.updated_at.strftime('%Y-%m-%d %H:%M') if record and record.updated_at else '',
-        }
-        for key, _tag, _subject in columns:
-            row[key] = '; '.join(supports_by_col[key])
-        rows.append(row)
+            'updated_at': (
+                record.updated_at.strftime('%Y-%m-%d %H:%M')
+                if record and record.updated_at else ''
+            ),
+        })
 
-    return {'students': students, 'rows': rows, 'total': len(rows)}
+    return {
+        'students': students,
+        'rows': rows,
+        'total': len(rows),
+        'assessments': report_assessments,
+    }

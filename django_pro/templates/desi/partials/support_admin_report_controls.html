@@ -1,3 +1,4 @@
+{% load desi_tags %}
 <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mb-6">
     <form id="support-admin-form-{{ report_kind }}" method="get" action="{% url 'desi:coordinator_dashboard' %}" class="p-5 flex flex-wrap items-end gap-4">
         <input type="hidden" name="tab" value="{{ report_kind }}">
@@ -32,19 +33,6 @@
                 {% endfor %}
             </select>
         </div>
-        <div class="min-w-[14rem]">
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Support</label>
-            <select name="support" id="support-admin-support-entered" class="rounded border-slate-300 text-sm py-2 px-3 focus:border-blue-500 focus:ring-blue-500 max-w-xs">
-                <option value="">All supports</option>
-                {% for group in support_filter_groups %}
-                <optgroup label="{{ group.label }}">
-                    {% for opt in group.options %}
-                    <option value="{{ opt.value }}" {% if selected_support_filter == opt.value %}selected{% endif %}>{{ opt.label }}</option>
-                    {% endfor %}
-                </optgroup>
-                {% endfor %}
-            </select>
-        </div>
         {% endif %}
 
         <button type="submit" class="inline-flex items-center px-5 py-2 border border-transparent rounded-md text-xs font-semibold uppercase tracking-wider text-white bg-blue-600 hover:bg-blue-700 transition">
@@ -59,14 +47,65 @@
         {% endif %}
 
         {% if report_kind == "entered" and entered %}
-        <a href="{% url 'desi:coordinator_entered_csv' %}?school={{ report_school.state_id }}&year={{ report_year|urlencode }}&scope={{ scope|urlencode }}{% if scope == 'teacher' and selected_teacher %}&teacher={{ selected_teacher|urlencode }}{% endif %}{% if selected_support_filter %}&support={{ selected_support_filter|urlencode }}{% endif %}"
-           class="inline-flex items-center px-5 py-2 border border-slate-300 rounded-md text-xs font-semibold uppercase tracking-wider text-slate-700 bg-white hover:bg-slate-50 transition">
+        <button type="submit" form="support-admin-form-entered" formaction="{% url 'desi:coordinator_entered_csv' %}" formmethod="get"
+                class="inline-flex items-center px-5 py-2 border border-slate-300 rounded-md text-xs font-semibold uppercase tracking-wider text-slate-700 bg-white hover:bg-slate-50 transition">
             Download CSV
-        </a>
+        </button>
         {% endif %}
     </form>
-    {% if report_kind == "entered" and not teacher_options %}
+
+    {% if report_kind == "entered" %}
+    <div class="px-5 pb-5 border-t border-slate-100 pt-4">
+        <p class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Report filters (by assessment)</p>
+        <p class="text-[11px] text-slate-500 mb-3">Only students who have the selected support(s) on at least one selected assessment are included. Default is all assessments and all supports.</p>
+
+        <label class="flex items-center gap-2 text-sm font-semibold text-slate-800 mb-3">
+            <input type="checkbox" form="support-admin-form-entered" name="entered_assessments" value="all"
+                   {% if entered_assessments_all %}checked{% endif %}
+                   class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" id="entered-assessments-all">
+            All assessments
+        </label>
+
+        <div class="space-y-3 max-h-96 overflow-y-auto pr-1">
+            {% for group in entered_report_filter_groups %}
+            {% with checks=entered_support_checks|get_item:group.assessment_id %}
+            <div class="rounded-lg border border-slate-200 p-3 bg-slate-50/50">
+                <label class="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                    <input type="checkbox" form="support-admin-form-entered" name="entered_assessments" value="{{ group.assessment_id }}"
+                           {% if entered_assessments_all or group.assessment_id in selected_entered_assessment_ids %}checked{% endif %}
+                           class="entered-assessment-check h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+                    {{ group.label }}
+                </label>
+                {% if group.options %}
+                <div class="mt-2 ml-6 space-y-1.5">
+                    <label class="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                        <input type="checkbox" form="support-admin-form-entered" name="a{{ group.assessment_id }}_supports" value="all"
+                               {% if not checks or checks.all %}checked{% endif %}
+                               class="h-3.5 w-3.5 rounded border-slate-300 text-blue-600">
+                        All supports for this assessment
+                    </label>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-1 pl-1">
+                        {% for opt in group.options %}
+                        <label class="flex items-start gap-2 text-[11px] text-slate-700">
+                            <input type="checkbox" form="support-admin-form-entered" name="a{{ group.assessment_id }}_supports" value="{{ opt.value }}"
+                                   {% if checks and not checks.all and opt.value in checks.tokens %}checked{% endif %}
+                                   class="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-600">
+                            <span>{{ opt.label }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+            {% endwith %}
+            {% empty %}
+            <p class="text-sm text-slate-500 italic">No active assessments with supports configured.</p>
+            {% endfor %}
+        </div>
+    </div>
+    {% if not teacher_options %}
     <p class="px-5 pb-3 -mt-2 text-[11px] text-slate-400">No teacher list available for this school/year — use "Entire school".</p>
+    {% endif %}
     {% endif %}
 </div>
 
@@ -95,7 +134,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const yearInput = document.getElementById('support-admin-year-entered');
     const scopeSelect = document.getElementById('support-admin-scope-entered');
     const teacherSelect = document.getElementById('support-admin-teacher-entered');
-    const supportSelect = document.getElementById('support-admin-support-entered');
+    const assessmentsAll = document.getElementById('entered-assessments-all');
     if (!form || !schoolSelect || !teacherSelect) return;
 
     const teachersBySchool = {{ teacher_options_by_school_json|default:'{}'|safe }};
@@ -144,8 +183,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    if (supportSelect) {
-        supportSelect.addEventListener('change', submitReport);
+    if (assessmentsAll) {
+        assessmentsAll.addEventListener('change', () => {
+            const on = assessmentsAll.checked;
+            document.querySelectorAll('.entered-assessment-check').forEach((el) => {
+                el.checked = on;
+            });
+        });
     }
 
     updateTeacherOptions();
