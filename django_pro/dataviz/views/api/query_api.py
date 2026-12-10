@@ -8,6 +8,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
 from dataviz.utils.data_loader import run_raw_sql, run_saved_query
+from dataexploration.column_utils import _get_display_name
 from dataexploration.view_modules.column_management import (
     JSON_LIST_COLUMNS,
     JSON_SCALAR_COLUMNS,
@@ -801,7 +802,7 @@ def query_filter_options_api(request, query_id):
                 parts = [p for p in inner.split('_') if p]
                 # Skip the year portion (first two parts like 2025_2026)
                 name_parts = parts[2:] if len(parts) > 2 else parts
-                labels[col] = ' '.join(name_parts) + ' PL'
+                labels[col] = _get_display_name(' '.join(name_parts) + ' PL')
         elif col.startswith('mark_'):
             key_for_parsing = col
             if '__sy_' in col:
@@ -1225,7 +1226,7 @@ def column_filter_options_api(request):
                 inner = key_for_parsing[5:-3]
                 parts = [p for p in inner.split('_') if p]
                 name_parts = parts[2:] if len(parts) > 2 else parts
-                labels[col] = ' '.join(name_parts) + ' PL'
+                labels[col] = _get_display_name(' '.join(name_parts) + ' PL')
         elif col.startswith('mark_'):
             key_for_parsing = col
             if '__sy_' in col:

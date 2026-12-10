@@ -256,7 +256,14 @@ def _fetch_test_records_for_ssid(ssid: str):
                 row['other_info'] = {}
         elif not isinstance(oi, dict):
             row['other_info'] = {}
-    return _dedupe_test_records(rows)
+    rows = _dedupe_test_records(rows)
+    from dataexploration.column_utils import _get_display_name
+
+    for row in rows:
+        row['test_name_raw'] = row.get('test_name')
+        row['test_name'] = _get_display_name(row.get('test_name'))
+        row['subject'] = _get_display_name(row.get('subject'))
+    return rows
 
 
 _PERIOD_RANK = {

@@ -14,8 +14,8 @@ def _get_display_name(name):
     if not name:
         return name
     name = str(name)
-    if 'Dibbles' in name or 'dibels' in name.lower():
-        name = re.sub(r'(?i)(?:Dibbles|Dibels)', 'Dibels', name)
+    if re.search(r'dibbles', name, re.I):
+        name = re.sub(r'(?i)dibbles', 'Dibels', name)
     if 'iready' in name.lower():
         name = re.sub(r'(?i)iready', 'iReady', name)
     return name

@@ -21,6 +21,7 @@ from placementcards.view_modules.card_data_utils import (
     get_request_school,
     placement_card_map,
 )
+from dataexploration.column_utils import _get_display_name
 from studata.models import CurrentStudent, Result, Schedule, StudentEnroll, Test
 
 
@@ -362,7 +363,7 @@ def _assessment_snapshot_map(ssids: list[str], school_year: str) -> dict[str, li
         if not test:
             continue
 
-        test_name = str(getattr(test, 'test_name', '') or 'Assessment')
+        test_name = _get_display_name(str(getattr(test, 'test_name', '') or 'Assessment'))
         assessment_type = _assessment_type_label(test_name)
 
         include_row = False

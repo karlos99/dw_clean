@@ -265,7 +265,7 @@
                                     </td>
                                     <td class="px-6 py-3 whitespace-nowrap text-sm font-bold text-slate-900 bg-blue-50/10">{{ record.ss|default:"-" }}</td>
                                     <td class="px-6 py-3 whitespace-nowrap bg-purple-50/10">
-                                        {% if record.test_name == 'CAASPP' and record.other_info and record.other_info.dfp is not None %}
+                                        {% if record.test_name_raw|default:record.test_name == 'CAASPP' and record.other_info and record.other_info.dfp is not None %}
                                         <span class="px-2.5 py-0.5 inline-flex text-xs font-bold rounded-full bg-purple-100 text-purple-800 border border-purple-200">
                                             DFP {{ record.other_info.dfp }}
                                         </span>

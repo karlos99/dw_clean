@@ -10,6 +10,7 @@ from django.db.models.functions import Trim, Upper
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, render
 
+from dataexploration.column_utils import _get_display_name
 from dataexploration.models import ElementaryHomeroomTeacher
 from dataexploration.view_modules.student_data_utils import get_student_summary_partial_html_cached
 from placementcards.models import NextYearClassroom, PlacementCard, PlacementTag, QuestionTemplate, StudentPlacement
@@ -369,7 +370,7 @@ def _build_placement_context(request: HttpRequest, school, data):
         assessment_groups.append(
             {
                 'test_group_key': group_key,
-                'test_name': getattr(test, 'test_name', 'Assessment'),
+                'test_name': _get_display_name(getattr(test, 'test_name', 'Assessment')),
                 'subject': getattr(test, 'subject', ''),
                 'test_window': getattr(test, 'test_window', ''),
                 'school_year': getattr(test, 'school_year', student_year or ''),

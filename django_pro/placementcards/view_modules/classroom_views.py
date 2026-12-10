@@ -9,6 +9,7 @@ from django.db.models import Count
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, render
 
+from dataexploration.column_utils import _get_display_name
 from dataexploration.models import ElementaryHomeroomTeacher
 from placementcards.models import NextYearClassroom, PlacementCard, PlacementTag, QuestionTemplate, StudentPlacement
 from placementcards.view_modules.card_data_utils import (
@@ -368,10 +369,12 @@ def classroom_statistics(request: HttpRequest, classroom_id: int):
 
         group_key = result_row.get('test_group_key') or ''
         test = tests_by_group.get(group_key)
-        breakdown_key = f"{getattr(test, 'test_name', 'Assessment')}::{getattr(test, 'subject', '')}::{getattr(test, 'test_window', '')}::{getattr(test, 'school_year', result_year)}"
+        raw_test_name = getattr(test, 'test_name', 'Assessment')
+        display_test_name = _get_display_name(raw_test_name)
+        breakdown_key = f"{raw_test_name}::{getattr(test, 'subject', '')}::{getattr(test, 'test_window', '')}::{getattr(test, 'school_year', result_year)}"
         if breakdown_key not in assessment_breakdown_map:
             assessment_breakdown_map[breakdown_key] = {
-                'test_name': getattr(test, 'test_name', 'Assessment'),
+                'test_name': display_test_name,
                 'subject': getattr(test, 'subject', ''),
                 'test_window': getattr(test, 'test_window', ''),
                 'school_year': getattr(test, 'school_year', result_year),

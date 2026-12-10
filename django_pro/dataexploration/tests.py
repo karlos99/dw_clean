@@ -310,6 +310,36 @@ class StudentSummaryDedupeTests(SimpleTestCase):
 		self.assertEqual(_dedupe_test_records([]), [])
 
 
+class ElemHomeroomFilterOptionsTests(SimpleTestCase):
+	def test_high_cardinality_homeroom_teacher_keeps_filter_options(self):
+		from dataexploration.view_modules.student_list_views import _make_base_option_task
+
+		sql, params = "SELECT 1", []
+		always_include = {'school', 'elem_teacher_name'}
+		fn = _make_base_option_task(sql, params, 'elem_teacher_name', always_include)
+
+		def fake_run(_sql, _params, use_pg=False):
+			return [(f'Teacher {i}',) for i in range(50)]
+
+		with patch(
+			'dataexploration.view_modules.student_list_views._run_option_query',
+			side_effect=fake_run,
+		):
+			values = fn()
+		self.assertIsNotNone(values)
+		self.assertEqual(len(values), 50)
+
+
+class TestDisplayNameNormalizationTests(SimpleTestCase):
+	def test_dibbles_spelling_variants(self):
+		from dataexploration.column_utils import _get_display_name
+
+		self.assertEqual(_get_display_name('dibbles'), 'Dibels')
+		self.assertEqual(_get_display_name('Dibbles'), 'Dibels')
+		self.assertEqual(_get_display_name('DIBBLES'), 'Dibels')
+		self.assertEqual(_get_display_name('Dibbles Reading'), 'Dibels Reading')
+
+
 class StudentMarksGridTests(SimpleTestCase):
 	def test_pivot_groups_class_rows_and_period_columns(self):
 		from dataexploration.view_modules.student_data_utils import pivot_student_marks

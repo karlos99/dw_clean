@@ -473,7 +473,11 @@ def export_students_csv(request):
             " ) sssid ON sssid.state_student_number = cs.ssid"
         )
     if needs_eht:
-        join_sql += " LEFT JOIN elementary_homeroom_teacher eht ON eht.stu_annual_key = cs.stu_annual_key"
+        join_sql += (
+            " LEFT JOIN elementary_homeroom_teacher eht"
+            " ON eht.stu_annual_key = cs.stu_annual_key"
+            " AND eht.school_year = cs.school_year"
+        )
 
     needs_incident_predicate = bool(sort_by and is_incident_column(sort_by))
     if isinstance(filters, dict):

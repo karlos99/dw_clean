@@ -1320,8 +1320,9 @@ def _load_students(request):
         needs_students = False
 
         needs_eht = (
-             (isinstance(filters, dict) and 'elem_teacher_name' in filters.keys())
-             or sort_by == 'elem_teacher_name'
+            'elem_teacher_name' in base_cols
+            or (isinstance(filters, dict) and 'elem_teacher_name' in filters.keys())
+            or sort_by == 'elem_teacher_name'
         )
 
         incident_sql_backend = _incident_sql_backend(filters_without_cp)
@@ -1352,7 +1353,11 @@ def _load_students(request):
                 " ) sssid ON sssid.state_student_number = cs.ssid"
             )
         if needs_eht:
-            join_sql += " LEFT JOIN elementary_homeroom_teacher eht ON eht.stu_annual_key = cs.stu_annual_key"
+            join_sql += (
+                " LEFT JOIN elementary_homeroom_teacher eht"
+                " ON eht.stu_annual_key = cs.stu_annual_key"
+                " AND eht.school_year = cs.school_year"
+            )
         if needs_incident_ch_join:
             join_sql += incident_join_sql_fragment(join_sql, backend='ch')
 
@@ -2330,15 +2335,12 @@ def _load_students(request):
 
             students.sort(key=_mtss_sort_key, reverse=_reverse)
 
-        # Fast fetch elem_teacher_name if requested but not joined
+        # Legacy fallback if elem_teacher_name is shown without the eht join (should not happen).
         if 'elem_teacher_name' in base_cols and not needs_eht and student_keys:
             q_eht = """
-                SELECT sl.stu_annual_key, regexp_replace(sl.staff_name, '^([^,]+),\\s*(\\w).*$', '\\1, \\2.')
-                FROM schedule_list sl
-                JOIN school sch ON sch.state_id = sl.state_school_id
-                WHERE sl.stu_annual_key = ANY(%s)
-                AND sl.period = '0'
-                AND sch.school_group = 'Elementary School'
+                SELECT eht.stu_annual_key, eht.elem_teacher_name
+                FROM elementary_homeroom_teacher eht
+                WHERE eht.stu_annual_key = ANY(%s)
             """
             eht_map = {
                 row[0]: row[1]
@@ -2440,7 +2442,8 @@ def _load_students(request):
 
         if total > 0:
             excluded_filters = {'ssid', 'student_id', 'student_name'}
-            always_include = {'school'}
+            # High-cardinality columns that still need header filters (skip the >30 suppress).
+            always_include = {'school', 'elem_teacher_name'}
 
             if course_program_columns_enabled():
                 for col_key in normalize_course_program_columns(selected_course_prog_cols):
@@ -2513,7 +2516,12 @@ def _load_students(request):
                 # Cache miss - queue the query (executed concurrently below)
                 option_where = list(base_where_clauses)
                 option_params = list(base_params)
-                apply_column_filters(option_where, option_params, other_filters, test_col_map, mark_col_map, db_columns, enroll_columns, needs_enroll, needs_students, False, ap_exam_infos, ap_award_infos, incident_sql_backend=_incident_sql_backend(other_filters))
+                apply_column_filters(
+                    option_where, option_params, other_filters, test_col_map, mark_col_map,
+                    db_columns, enroll_columns, needs_enroll, needs_students, needs_eht,
+                    ap_exam_infos, ap_award_infos,
+                    incident_sql_backend=_incident_sql_backend(other_filters),
+                )
                 option_where_sql = " AND ".join(option_where) if option_where else "1=1"
 
                 json_key = json_list_key_for_column(col)
@@ -2540,7 +2548,12 @@ def _load_students(request):
                 if not expr:
                     continue
 
-                limit_clause = "" if col in always_include else "LIMIT 31"
+                if col == 'elem_teacher_name':
+                    limit_clause = "LIMIT 200"
+                elif col in always_include:
+                    limit_clause = ""
+                else:
+                    limit_clause = "LIMIT 31"
 
                 options_query = f"""
                     SELECT {expr}

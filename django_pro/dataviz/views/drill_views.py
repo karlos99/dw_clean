@@ -9,7 +9,7 @@ from dataviz.utils.drill_through import (
     build_drill_filter, execute_drill_query, get_all_available_columns,
     extract_page_filters,
 )
-from dataexploration.column_utils import get_mark_columns, get_test_columns
+from dataexploration.column_utils import get_mark_columns, get_test_columns, _get_display_name
 from dataexploration.constants import COLUMN_CATEGORIES, COLUMN_DEFINITIONS
 
 
@@ -67,7 +67,7 @@ def _col_label(key):
                 res = res[:-3] + ' PL'
             elif res.lower().endswith(' ss'):
                 res = res[:-3] + ' SS'
-            base_label = res
+            base_label = _get_display_name(res)
         else:
             base_label = key_for_parsing.replace('_', ' ').title()
 
@@ -112,7 +112,7 @@ def _parse_column_filters(request):
 
 
 from django.urls import reverse
-from dataexploration.column_utils import get_mark_columns, get_test_columns
+from dataexploration.column_utils import get_mark_columns, get_test_columns, _get_display_name
 
 
 def _build_breadcrumbs(request):
