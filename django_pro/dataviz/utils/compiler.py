@@ -55,10 +55,69 @@ def generate_column_aliases(columns: list, existing_mappings: dict | None = None
         else:
             result[col_str] = alias
 
+    _disambiguate_duplicate_column_aliases(result)
     return result
 
 
+def _disambiguate_duplicate_column_aliases(mappings: dict[str, str]) -> None:
+    """In-place: give table-prefixed aliases when multiple sources share one alias."""
+    by_alias: dict[str, list[str]] = {}
+    for col_str, alias in mappings.items():
+        if not alias:
+            continue
+        by_alias.setdefault(alias, []).append(col_str)
+
+    for alias, cols in by_alias.items():
+        if len(cols) <= 1:
+            continue
+
+        def _priority(col: str) -> tuple:
+            is_json = '->' in col
+            tbl = col.split('.', 1)[0] if '.' in col else ''
+            # Prefer tests.* / plain columns over other_info JSON duplicates.
+            if tbl == 'tests' and not is_json:
+                return (0, col)
+            if not is_json:
+                return (1, col)
+            return (2, col)
+
+        cols_sorted = sorted(cols, key=_priority)
+        keeper = cols_sorted[0]
+        for col_str in cols_sorted[1:]:
+            tbl = col_str.split('.', 1)[0] if '.' in col_str else col_str
+            mappings[col_str] = f"{tbl}_{alias}"
+
+
 generate_dataset_column_aliases = generate_column_aliases
+
+
+def _alias_value_is_blank(val) -> bool:
+    if val is None:
+        return True
+    if isinstance(val, str):
+        return val.strip() == ''
+    return False
+
+
+def _row_with_column_aliases(row: dict, column_mappings: dict) -> dict:
+    """Apply *column_mappings* to one row, coalescing duplicate aliases.
+
+    When multiple source columns map to the same alias (e.g. ``tests.test_window``
+    and ``results.other_info->'test_window'`` both → ``test_window``), keep the
+    first non-blank value so NULL JSON extractions do not wipe real columns.
+    """
+    out: dict = {}
+    for src_key, val in row.items():
+        alias = column_mappings.get(src_key, src_key)
+        if alias in out:
+            existing = out[alias]
+            if _alias_value_is_blank(existing) and not _alias_value_is_blank(val):
+                out[alias] = val
+            elif not _alias_value_is_blank(val):
+                out[alias] = val
+        else:
+            out[alias] = val
+    return out
 
 
 def apply_column_aliases(rows: list, column_mappings: dict | None) -> list:
@@ -68,7 +127,7 @@ def apply_column_aliases(rows: list, column_mappings: dict | None) -> list:
     """
     if not rows or not column_mappings:
         return rows
-    return [{column_mappings.get(k, k): v for k, v in row.items()} for row in rows]
+    return [_row_with_column_aliases(row, column_mappings) for row in rows]
 
 
 def build_dataset_col_index(dataset) -> dict:
@@ -1865,11 +1924,10 @@ def execute_compiled_query_aliased(sql, params, column_mappings, *, active_table
         return result
 
     if column_mappings:
-        aliased_rows = []
-        for row in result['rows']:
-            aliased_row = {column_mappings.get(k, k): v for k, v in row.items()}
-            aliased_rows.append(aliased_row)
-        result['rows'] = aliased_rows
+        result['rows'] = [
+            _row_with_column_aliases(row, column_mappings)
+            for row in result['rows']
+        ]
 
     return result
 

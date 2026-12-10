@@ -1351,6 +1351,29 @@ class DatasetDrillThroughTests(TestCase):
         self.assertEqual(resolve_exploration_column(self.dataset, 'tests.test_window'), 'test_window')
         self.assertEqual(resolve_exploration_column(self.dataset, 'custom_table.gr'), 'grade')
 
+    def test_apply_column_aliases_coalesce_duplicate_alias(self):
+        from dataviz.utils.compiler import apply_column_aliases, generate_column_aliases
+
+        mappings = {
+            'tests.test_window': 'test_window',
+            "results.other_info->'test_window'": 'test_window',
+        }
+        rows = [{
+            'tests.test_window': 'Winter',
+            "results.other_info->'test_window'": None,
+        }]
+        self.assertEqual(
+            apply_column_aliases(rows, mappings)[0]['test_window'],
+            'Winter',
+        )
+
+        disambig = generate_column_aliases([
+            'tests.test_window',
+            "results.other_info->'test_window'",
+        ], mappings)
+        self.assertEqual(disambig['tests.test_window'], 'test_window')
+        self.assertEqual(disambig["results.other_info->'test_window'"], 'results_test_window')
+
     @patch('dataviz.utils.compiler.compile_dataset_to_sql')
     @patch('dataviz.utils.compiler.execute_compiled_query_aliased')
     @patch('dataviz.utils.data_loader.enrich_drill_rows')
