@@ -8,7 +8,12 @@ marking period on the current-year roster (Active students):
 * High school (grades 9–12): P1, Q1, P2, Q2
 
 Matrix rows/columns use grouped A–F letters (A+/A/A- → A). Students must have
-a letter mark in both an ELD course and a non-ELD English course for that period.
+a letter mark in both an ELD course (state code **9104**) and an English course (state codes listed below) for that period.
+
+English state course codes: 9102, 9105, 9106, 9107, 9108, 9116, 9117, 9118, 9119,
+9226, 9120, 9121, 9100. ELD state course code: **9104**. Codes come from
+``schedule_list.course_state_equivalence_code`` (fallback ``course_code``), joined to marks by
+student, school year, and course name.
 
 Prerequisite sync::
 
@@ -54,6 +59,13 @@ DATASET_FOLDER = 'Students / Marks'
 _THIS_SY = '{{This School Year}}'
 
 MARK_PERIODS = ('P1', 'Q1', 'P2', 'Q2')
+
+ELD_STATE_CODE = '9104'
+ENGLISH_STATE_CODES = (
+    '9102', '9105', '9106', '9107', '9108', '9116', '9117', '9118', '9119',
+    '9226', '9120', '9121', '9100',
+)
+_ENGLISH_STATE_IN = ', '.join(f"'{c}'" for c in ENGLISH_STATE_CODES)
 
 ELD_COL = 'eld_mark'
 ENG_COL = 'eng_mark'
@@ -104,28 +116,26 @@ multiIf(
 )
 """
 
-_ELA_MATCH = """
-(
-    lowerUTF8(trimBoth(sm.subject)) IN ('english', 'ela')
-    OR positionCaseInsensitive(sm.course_name, 'language arts') > 0
-    OR positionCaseInsensitive(sm.course_name, 'english') > 0
-    OR positionCaseInsensitive(concat(' ', sm.course_name, ' '), ' ela ') > 0
+_SCHEDULE_CODES_CTE = """
+schedule_codes AS (
+    SELECT
+        ssid,
+        school_year,
+        trimBoth(ifNull(course_name, '')) AS course_name,
+        anyHeavy(
+            trimBoth(ifNull(course_state_equivalence_code, ifNull(course_code, '')))
+        ) AS state_code
+    FROM schedule_list
+    WHERE trimBoth(ifNull(course_state_equivalence_code, ifNull(course_code, ''))) != ''
+    GROUP BY ssid, school_year, course_name
 )
 """
 
-_ELD_MATCH = """
-(
-    positionCaseInsensitive(sm.course_name, 'ELD') > 0
-    OR positionCaseInsensitive(sm.course_name, 'Designated ELD') > 0
-    OR positionCaseInsensitive(concat(' ', sm.course_name, ' '), ' eld ') > 0
-)
-"""
-
-_ENGLISH_MATCH = f"""
-(
-    {_ELA_MATCH}
-    AND NOT ({_ELD_MATCH})
-    AND positionCaseInsensitive(sm.course_name, 'AP English') = 0
+_TRACK_FROM_STATE = f"""
+multiIf(
+    sc.state_code = '{ELD_STATE_CODE}', 'eld',
+    sc.state_code IN ({_ENGLISH_STATE_IN}), 'eng',
+    ''
 )
 """
 
@@ -148,19 +158,29 @@ _DRILL_COLUMNS = [
 ]
 
 _DISCOVER_SQL = f"""
+WITH {_SCHEDULE_CODES_CTE}
 SELECT
-    multiIf({_ELD_MATCH}, 'ELD', 'English') AS track,
+    multiIf(
+        sc.state_code = '{ELD_STATE_CODE}', 'ELD',
+        sc.state_code IN ({_ENGLISH_STATE_IN}), 'English',
+        'Other'
+    ) AS track,
     sm.course_name,
+    sc.state_code,
     sm.mark_period,
     count() AS n
 FROM analytics_student_marks AS sm
 INNER JOIN current_student AS cs ON sm.ssid = cs.ssid
+INNER JOIN schedule_codes AS sc
+    ON sc.ssid = sm.ssid
+   AND sc.school_year = sm.school_year
+   AND sc.course_name = trimBoth(ifNull(sm.course_name, ''))
 WHERE cs.status = 'Active'
   AND cs.school_year = '{_THIS_SY}'
   AND sm.school_year = '{_THIS_SY}'
-  AND ({_ELD_MATCH} OR {_ENGLISH_MATCH})
   AND NOT ({_MARK_BLANK})
-GROUP BY track, sm.course_name, sm.mark_period
+  AND sc.state_code IN ('{ELD_STATE_CODE}', {_ENGLISH_STATE_IN})
+GROUP BY track, sm.course_name, sc.state_code, sm.mark_period
 ORDER BY track, sm.course_name, sm.mark_period
 LIMIT 200
 """
@@ -194,23 +214,25 @@ def _eld_vs_english_cohort_sql(
 ) -> str:
     period_lit = mark_period.replace("'", "''")
     return f"""
-WITH marks_classified AS (
+WITH {_SCHEDULE_CODES_CTE},
+marks_classified AS (
     SELECT
         sm.ssid AS ssid,
         sm.course_name AS course_name,
+        sc.state_code AS state_code,
         {_MARK_NORM_SQL} AS mark_norm,
         multiIf(
             match({_MARK_NORM_SQL}, '^[A-F][+-]?$'),
             substring({_MARK_NORM_SQL}, 1, 1),
             ''
         ) AS mark_val,
-        multiIf(
-            {_ELD_MATCH}, 'eld',
-            {_ENGLISH_MATCH}, 'eng',
-            ''
-        ) AS track
+        {_TRACK_FROM_STATE} AS track
     FROM analytics_student_marks AS sm
     INNER JOIN current_student AS cs ON sm.ssid = cs.ssid
+    INNER JOIN schedule_codes AS sc
+        ON sc.ssid = sm.ssid
+       AND sc.school_year = sm.school_year
+       AND sc.course_name = trimBoth(ifNull(sm.course_name, ''))
     WHERE cs.status = 'Active'
       AND cs.school_year = '{_THIS_SY}'
       AND sm.school_year = '{_THIS_SY}'
@@ -361,8 +383,9 @@ def build_mark_progress_bundle() -> dict:
             dataset_specs.append({
                 'name': ds_name,
                 'description': (
-                    f'Active {band_label.lower()} students with A–F marks in both an ELD '
-                    f'course and an English/ELA course for marking period {period}.'
+                    f'Active {band_label.lower()} students with A–F marks in both ELD (9104) '
+                    f'and English (state codes 9100–9121, 9226) for marking period {period}, '
+                    f'via schedule state course codes.'
                 ),
                 'columns': _DRILL_COLUMNS,
                 'sql': sql,
@@ -392,9 +415,9 @@ def build_mark_progress_bundle() -> dict:
         'folder': PAGE_FOLDER,
         'show_chart_titles': False,
         'description': (
-            'Compare ELD and English/ELA marks for the same marking period (P1, Q1, P2, Q2). '
-            'Matrices show how ELD grades align with English grades; only A–F letter marks are '
-            'included (plus/minus grouped to the base letter).'
+            'Compare ELD (state course 9104) and English (state courses 9100–9121, 9226) marks '
+            'for the same marking period (P1, Q1, P2, Q2). Only A–F letter marks are included '
+            '(plus/minus grouped to the base letter).'
         ),
         'page_filters': [
             {
@@ -463,17 +486,20 @@ def _discover() -> None:
     if not rows:
         print('No ELD / English mark rows found for Active students this school year.')
         return
-    print(f'{"track":<8} {"course":<40} {"period":<8} rows')
+    print(f'{"track":<8} {"code":<6} {"course":<36} {"period":<8} rows')
     print('-' * 72)
     for row in rows:
         if isinstance(row, dict):
             track = row.get('track', '')
+            code = row.get('state_code', '')
             course = row.get('course_name', '')
             period = row.get('mark_period', '')
             n = row.get('n', '')
         else:
-            track, course, period, n = row[0], row[1], row[2], row[3]
-        print(f'{str(track):<8} {str(course)[:40]:<40} {str(period):<8} {n}')
+            track, course, code, period, n = row[0], row[1], row[2], row[3], row[4]
+        print(
+            f'{str(track):<8} {str(code):<6} {str(course)[:36]:<36} {str(period):<8} {n}'
+        )
 
 
 def main() -> None:
@@ -504,7 +530,7 @@ def main() -> None:
     print(f'Using owner: {owner}')
     print(f'Charts: {len(bundle["chart_specs"])} (ELD vs English × {MARK_PERIODS} × 2 bands)')
 
-    enable_dataset_tables(['current_student', 'analytics_student_marks'])
+    enable_dataset_tables(['current_student', 'analytics_student_marks', 'schedule_list'])
 
     datasets = {
         spec['name']: upsert_dataset(spec, owner, default_folder=DATASET_FOLDER)
