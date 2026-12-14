@@ -267,7 +267,9 @@ def ensure_students_menu() -> object:
         defaults={
             'name': STUDENTS_MENU_NAME,
             'app_reference': 'students',
-            'description': 'Student enrollment, English learner, and behavior dashboards',
+            'description': (
+                'Student enrollment, English learner, behavior, and marks dashboards'
+            ),
             'url_path': '',
             'status': 'active',
             'is_menu_category': True,

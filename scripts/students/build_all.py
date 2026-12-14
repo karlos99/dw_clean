@@ -46,12 +46,13 @@ def main() -> None:
             str(manage),
             'sync_to_clickhouse',
             '--tables',
-            'analytics_student_enrollment_events,analytics_student_enrollment_weekly',
+            'analytics_student_enrollment_events,analytics_student_enrollment_weekly,analytics_student_marks',
         ])
 
     _run([sys.executable, str(HERE / 'create_enrollment_dataviz.py'), *owner_args])
     _run([sys.executable, str(HERE / 'create_el_dataviz.py'), *owner_args])
     _run([sys.executable, str(HERE / 'create_behavior_dataviz.py'), *owner_args])
+    _run([sys.executable, str(HERE / 'create_marks_progress_dataviz.py'), *owner_args])
     print('\nStudents section build complete.')
 
 

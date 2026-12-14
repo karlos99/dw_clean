@@ -1239,21 +1239,46 @@ class DesiTestingCoordinatorAndRulesTests(TestCase):
         coord.save()
         self.assertTrue(can_edit_desi(coord, student=self.student))
 
-        # Teacher default = edit.
+        teacher = User.objects.create_user(
+            username="teacher-only@test.com",
+            email="teacher-only@test.com",
+            password="password123",
+        )
+        teacher.roles.add(self.teacher_role)
+        teacher.schools = ["SCH-A"]
+        teacher.save()
+
+        # Teacher default = edit; Teacher + coordinator also edits.
+        self.assertTrue(can_edit_desi(teacher, student=self.student))
         self.assertTrue(can_edit_desi(self.user, student=self.student))
 
-        # View-only school flips teacher to read-only.
+        # View-only school flips teacher-only to read-only, not coordinators
+        # (including a user who also holds Teacher).
         DesiSchoolAccess.objects.create(school_state_id="SCH-A", teachers_can_edit=False)
-        self.assertFalse(can_edit_desi(self.user, student=self.student))
+        self.assertFalse(can_edit_desi(teacher, student=self.student))
+        self.assertTrue(can_edit_desi(self.user, student=self.student))
+        self.assertTrue(can_edit_desi(coord, student=self.student))
 
     def test_view_only_school_blocks_teacher_save(self):
         DesiSchoolAccess.objects.create(school_state_id="SCH-A", teachers_can_edit=False)
         assessment = Assessment.objects.create(name="Blocked Test", is_active=True)
-        self.user.active_role = self.teacher_role
-        self.client.force_login(self.user)
+        teacher = User.objects.create_user(
+            username="teacher-save@test.com",
+            email="teacher-save@test.com",
+            password="password123",
+        )
+        teacher.roles.add(self.teacher_role)
+        teacher.schools = ["SCH-A"]
+        teacher.save()
+        teacher.active_role = self.teacher_role
+        self.client.force_login(teacher)
 
         url = reverse("desi:assign_accommodations", args=[self.student.stu_annual_key])
-        response = self.client.post(url, {"completed_assessments": [str(assessment.id)]})
+        with mock.patch(
+            "users.models.User.get_accessible_student_keys",
+            return_value=[self.student.stu_annual_key],
+        ):
+            response = self.client.post(url, {"completed_assessments": [str(assessment.id)]})
         self.assertEqual(response.status_code, 302)
         self.assertFalse(
             StudentAssessmentCompletion.objects.filter(

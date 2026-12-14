@@ -176,6 +176,18 @@ def can_edit_desi(user, student=None, school_state_id=None):
     if 'School Admin' in role_names:
         return True
 
+    # Coordinator (including Teacher + Testing Coordinator) is school-wide and
+    # ignores teachers_can_edit. Teacher must be checked after this, otherwise
+    # the view-only school flag strips coordinator edit rights.
+    if _has_role(user, 'Testing Coordinator'):
+        if school_state_id is None and student is not None:
+            school_state_id = getattr(student, 'school_state_id', None)
+        allowed_schools = _coordinator_school_ids(user)
+        if allowed_schools is not None:
+            if not school_state_id or school_state_id not in allowed_schools:
+                return False
+        return True
+
     if 'Teacher' in role_names:
         if school_state_id is None and student is not None:
             school_state_id = getattr(student, 'school_state_id', None)
@@ -186,15 +198,6 @@ def can_edit_desi(user, student=None, school_state_id=None):
                     return False
             except DesiSchoolAccess.DoesNotExist:
                 pass
-        return True
-
-    if _has_role(user, 'Testing Coordinator'):
-        if school_state_id is None and student is not None:
-            school_state_id = getattr(student, 'school_state_id', None)
-        allowed_schools = _coordinator_school_ids(user)
-        if allowed_schools is not None:
-            if not school_state_id or school_state_id not in allowed_schools:
-                return False
         return True
 
     if any(r in {'School View', 'School Gr View'} for r in role_names):

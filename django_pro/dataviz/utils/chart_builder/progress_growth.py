@@ -316,6 +316,21 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         return _message_option('Could not determine PL scale — define it in the builder', cfg, error=True)
 
     rank = {v: i for i, v in enumerate(ordered)}
+    allowed = frozenset(ordered)
+    source_rows = [
+        r for r in source_rows
+        if _normalize_pl_val(r.get(pg_before_col)) in allowed
+        and _normalize_pl_val(r.get(pg_after_col)) in allowed
+    ]
+    df = rows_to_df(source_rows)
+
+    axis_order_cfg = cfg.get('pg_matrix_axis_order') or cfg.get('category_order') or []
+    matrix_axis_labels = [
+        _normalize_pl_val(v) for v in axis_order_cfg if str(v).strip()
+    ]
+    matrix_axis_labels = [v for v in matrix_axis_labels if v in allowed]
+    if not matrix_axis_labels:
+        matrix_axis_labels = list(ordered)
 
     # Classify each row
     dfc = df.with_columns([
@@ -331,9 +346,12 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
     if pg_display == 'matrix':
         # Use the exact same row filter + dedupe as drill-through (dict rows,
         # per-row student id) so cell counts always match the drill list.
+        axis_pos = {lab: idx for idx, lab in enumerate(matrix_axis_labels)}
         crossdata = []
-        for i, before in enumerate(ordered):
-            for j, after in enumerate(ordered):
+        for before in ordered:
+            i = rank[before]
+            for after in ordered:
+                j = rank[after]
                 matched, _, _ = filter_progress_growth_matrix_rows(
                     source_rows, pg_before_col, pg_after_col, before, after,
                 )
@@ -348,7 +366,7 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
                     color = _PG_COLORS['Stickers']
                     alpha = 0.75 if count > 0 else 0.12
                 crossdata.append({
-                    'value': [j, i, count],
+                    'value': [axis_pos[after], axis_pos[before], count],
                     'itemStyle': {
                         'color': color, 'opacity': alpha,
                         'borderColor': t['bg'], 'borderWidth': 2,
@@ -356,7 +374,7 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
                 })
         tooltip_js = (
             "function(params) {"
-            f"  var lvls = {json.dumps(ordered)};"
+            f"  var lvls = {json.dumps(matrix_axis_labels)};"
             "  var v = params.value;"
             "  var bef = lvls[v[1]], aft = lvls[v[0]], cnt = v[2];"
             "  var rel = v[0] > v[1] ? '\U0001f331 Growth' : v[0] < v[1] ? '\U0001f4c9 Sliders' : '\U0001f4cc Stickers';"
@@ -385,7 +403,8 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         mat_opt.update({
             'xAxis': {
                 'type': 'category',
-                'data': ordered,
+                'data': list(matrix_axis_labels),
+                'inverse': False,
                 'name': after_label,
                 'nameLocation': 'middle',
                 'nameGap': 42,
@@ -394,7 +413,8 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
             },
             'yAxis': {
                 'type': 'category',
-                'data': ordered,
+                'data': list(matrix_axis_labels),
+                'inverse': True,
                 'name': before_label,
                 'nameLocation': 'middle',
                 'nameGap': 60,
@@ -420,8 +440,8 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         })
         mat_opt['_drillMeta'] = {
             'pgDisplay': 'matrix',
-            'xLabels': ordered,   # After PL — x-axis
-            'yLabels': ordered,   # Before PL — y-axis
+            'xLabels': matrix_axis_labels,   # After PL — x-axis
+            'yLabels': matrix_axis_labels,   # Before PL — y-axis
         }
         return mat_opt
 
