@@ -456,7 +456,7 @@ function chartBuilderUIMethods() {
       });
 
       const dataProps = ['sourceType','savedQueryId','datasetSourceId','oneRowPerStuAnnualKey','schoolFilterMode',
-                         'chartType','barLayout','barOrientation','barRadial','barPolar','lineLayout','lineFill','xCols','xCol','yCol','seriesCols','seriesCol','groupCol','groupTotal','groupTotalLabel','comparePlCols','aggFunc','aggDecimals',
+                         'chartType','barLayout','barOrientation','barRadial','barPolar','pgOrientation','pgGrowthColor','pgSlidersColor','pgStickersColor','pgMatrixXReverse','pgMatrixYReverse','lineLayout','lineFill','xCols','xCol','yCol','seriesCols','seriesCol','groupCol','groupTotal','groupTotalLabel','comparePlCols','aggFunc','aggDecimals',
                          'sortCol','sortDir','categoryOrder','limit','palette','showPercent','showPercentSymbol','percentDecimals','stackOrder',
                          'stRowCol','stColCol','stRowCols','stColCols','stAggFunc','stValueCol','stAggDecimals','explorerSelected',
                          'acIncludeCats','acIncludePl','acColFilters',

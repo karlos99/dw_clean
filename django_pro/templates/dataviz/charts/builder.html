@@ -3198,6 +3198,50 @@
             {# Bar / Waterfall / Compare / Progress Growth #}
             <template x-if="['bar','waterfall','assessment_compare','progress_growth'].includes(chartType)">
               <div class="bg-white border border-slate-200 rounded-lg p-2.5 shadow-xs space-y-2.5">
+                <template x-if="chartType === 'progress_growth'">
+                  <div class="space-y-2.5">
+                    <div>
+                      <span class="text-[9px] text-slate-400 block mb-1">Bar &amp; Matrix Direction</span>
+                      <div class="grid grid-cols-2 gap-1.5">
+                        <button type="button" @click="pgOrientation='vertical'"
+                                :class="pgOrientation==='vertical' ? 'bg-slate-900 text-white font-bold shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium'"
+                                class="text-[10px] rounded-md py-1.5 transition">Vertical</button>
+                        <button type="button" @click="pgOrientation='horizontal'"
+                                :class="pgOrientation==='horizontal' ? 'bg-slate-900 text-white font-bold shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium'"
+                                class="text-[10px] rounded-md py-1.5 transition">Horizontal</button>
+                      </div>
+                      <span class="text-[9px] text-slate-400 mt-1 block">For matrices, horizontal places Before on the horizontal axis; vertical places it on the vertical axis.</span>
+                    </div>
+                    <div x-show="pgDisplay === 'matrix'" class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                      <div>
+                        <span class="text-[9px] text-slate-500 block mb-1">Horizontal data order</span>
+                        <div class="grid grid-cols-2 gap-1">
+                          <button type="button" @click="pgMatrixXReverse=false" :class="!pgMatrixXReverse ? 'bg-slate-900 text-white font-bold' : 'bg-slate-100 text-slate-600'" class="text-[9px] rounded py-1">Scale order</button>
+                          <button type="button" @click="pgMatrixXReverse=true" :class="pgMatrixXReverse ? 'bg-slate-900 text-white font-bold' : 'bg-slate-100 text-slate-600'" class="text-[9px] rounded py-1">Reverse</button>
+                        </div>
+                      </div>
+                      <div>
+                        <span class="text-[9px] text-slate-500 block mb-1">Vertical data order</span>
+                        <div class="grid grid-cols-2 gap-1">
+                          <button type="button" @click="pgMatrixYReverse=true" :class="pgMatrixYReverse ? 'bg-slate-900 text-white font-bold' : 'bg-slate-100 text-slate-600'" class="text-[9px] rounded py-1">Scale order</button>
+                          <button type="button" @click="pgMatrixYReverse=false" :class="!pgMatrixYReverse ? 'bg-slate-900 text-white font-bold' : 'bg-slate-100 text-slate-600'" class="text-[9px] rounded py-1">Reverse</button>
+                        </div>
+                      </div>
+                      <span class="col-span-2 text-[9px] text-slate-400">Scale order follows the PL Scale list; reverse either matrix axis independently.</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+                      <label class="text-[9px] text-slate-500">Growth
+                        <input type="color" x-model="pgGrowthColor" class="mt-1 block w-full h-7 rounded border border-slate-200 cursor-pointer">
+                      </label>
+                      <label class="text-[9px] text-slate-500">Sliders
+                        <input type="color" x-model="pgSlidersColor" class="mt-1 block w-full h-7 rounded border border-slate-200 cursor-pointer">
+                      </label>
+                      <label class="text-[9px] text-slate-500">Stickers
+                        <input type="color" x-model="pgStickersColor" class="mt-1 block w-full h-7 rounded border border-slate-200 cursor-pointer">
+                      </label>
+                    </div>
+                  </div>
+                </template>
                 <template x-if="chartType === 'bar'">
                   <div class="space-y-2">
                     <div>
@@ -4232,6 +4276,12 @@
     <input type="hidden" name="pg_after_label"  x-bind:value="pgAfterLabel">
     <input type="hidden" name="pl_scale"       x-bind:value="JSON.stringify(pgScaleParsed)">
     <input type="hidden" name="pg_display"     x-bind:value="pgDisplay">
+    <input type="hidden" name="pg_orientation" x-bind:value="pgOrientation">
+    <input type="hidden" name="pg_growth_color" x-bind:value="pgGrowthColor">
+    <input type="hidden" name="pg_sliders_color" x-bind:value="pgSlidersColor">
+    <input type="hidden" name="pg_stickers_color" x-bind:value="pgStickersColor">
+    <input type="hidden" name="pg_matrix_x_reverse" x-bind:value="pgMatrixXReverse ? '1' : '0'">
+    <input type="hidden" name="pg_matrix_y_reverse" x-bind:value="pgMatrixYReverse ? '1' : '0'">
     <input type="hidden" name="st_row_col"     x-bind:value="stRowCol">
     <input type="hidden" name="st_col_col"     x-bind:value="stColCol">
     <input type="hidden" name="st_col_mode"    x-bind:value="stColMode">
@@ -4454,6 +4504,12 @@ function chartBuilder() {
     _pgDragIdx:       null,
     _pgDragOverIdx:   null,
     pgDisplay:        existing?.config?.pg_display ?? 'stacked_bar',
+    pgOrientation:    existing?.config?.pg_orientation ?? 'vertical',
+    pgGrowthColor:    existing?.config?.pg_growth_color ?? '#22c55e',
+    pgSlidersColor:   existing?.config?.pg_sliders_color ?? '#f97316',
+    pgStickersColor:  existing?.config?.pg_stickers_color ?? '#94a3b8',
+    pgMatrixXReverse: existing ? (existing.config?.pg_matrix_x_reverse === true) : false,
+    pgMatrixYReverse: existing ? (existing.config?.pg_matrix_y_reverse !== false) : true,
     /* Summary Table columns */
     stRowCol:         existing?.config?.st_row_col ?? '',
     stColCol:         existing?.config?.st_col_col ?? '',

@@ -1403,6 +1403,12 @@ def _cfg_from_post(post):
         'pg_after_label':    post.get('pg_after_label', ''),
         'pl_scale':          pl_scale,
         'pg_display':        post.get('pg_display', 'stacked_bar'),
+        'pg_orientation':    post.get('pg_orientation', 'vertical'),
+        'pg_growth_color':   post.get('pg_growth_color', '#22c55e'),
+        'pg_sliders_color':  post.get('pg_sliders_color', '#f97316'),
+        'pg_stickers_color': post.get('pg_stickers_color', '#94a3b8'),
+        'pg_matrix_x_reverse': post.get('pg_matrix_x_reverse', '0') == '1',
+        'pg_matrix_y_reverse': post.get('pg_matrix_y_reverse', '1') == '1',
         # Summary Table fields
         'st_row_col':        post.get('st_row_col', ''),
         'st_col_col':        post.get('st_col_col', ''),

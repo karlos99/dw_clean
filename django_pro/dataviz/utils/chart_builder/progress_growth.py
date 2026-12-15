@@ -288,6 +288,11 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         return _message_option('Select a Before PL and an After PL column', cfg, error=True)
     before_label = cfg.get('pg_before_label') or 'Before PL'
     after_label  = cfg.get('pg_after_label') or 'After PL'
+    pg_colors = {}
+    for category, key in (('Growth', 'pg_growth_color'), ('Sliders', 'pg_sliders_color'), ('Stickers', 'pg_stickers_color')):
+        candidate = str(cfg.get(key) or _PG_COLORS[category]).strip()
+        pg_colors[category] = candidate if re.fullmatch(r'#[0-9a-fA-F]{6}', candidate) else _PG_COLORS[category]
+    pg_orientation = 'horizontal' if cfg.get('pg_orientation') == 'horizontal' else 'vertical'
     if pg_before_col not in df.columns or pg_after_col not in df.columns:
         missing = [c for c in (pg_before_col, pg_after_col) if c not in df.columns]
         return _message_option(f'PL column(s) not found in data: {", ".join(missing)}', cfg, error=True)
@@ -348,6 +353,7 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         # per-row student id) so cell counts always match the drill list.
         axis_pos = {lab: idx for idx, lab in enumerate(matrix_axis_labels)}
         crossdata = []
+        matrix_horizontal = pg_orientation == 'horizontal'
         for before in ordered:
             i = rank[before]
             for after in ordered:
@@ -357,16 +363,17 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
                 )
                 count = len(matched)
                 if j > i:       # after rank > before rank → Growth
-                    color = _PG_COLORS['Growth']
+                    color = pg_colors['Growth']
                     alpha = 0.85 if count > 0 else 0.10
                 elif j < i:     # after rank < before rank → Sliders
-                    color = _PG_COLORS['Sliders']
+                    color = pg_colors['Sliders']
                     alpha = 0.85 if count > 0 else 0.10
                 else:            # diagonal → Stickers
-                    color = _PG_COLORS['Stickers']
+                    color = pg_colors['Stickers']
                     alpha = 0.75 if count > 0 else 0.12
+                x_pos, y_pos = (axis_pos[before], axis_pos[after]) if matrix_horizontal else (axis_pos[after], axis_pos[before])
                 crossdata.append({
-                    'value': [axis_pos[after], axis_pos[before], count],
+                    'value': [x_pos, y_pos, count],
                     'itemStyle': {
                         'color': color, 'opacity': alpha,
                         'borderColor': t['bg'], 'borderWidth': 2,
@@ -375,9 +382,12 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         tooltip_js = (
             "function(params) {"
             f"  var lvls = {json.dumps(matrix_axis_labels)};"
+            f"  var ranks = {json.dumps(rank)};"
             "  var v = params.value;"
-            "  var bef = lvls[v[1]], aft = lvls[v[0]], cnt = v[2];"
-            "  var rel = v[0] > v[1] ? '\U0001f331 Growth' : v[0] < v[1] ? '\U0001f4c9 Sliders' : '\U0001f4cc Stickers';"
+            f"  var horizontal = {str(matrix_horizontal).lower()};"
+            "  var befIdx = horizontal ? v[0] : v[1], aftIdx = horizontal ? v[1] : v[0];"
+            "  var bef = lvls[befIdx], aft = lvls[aftIdx], cnt = v[2];"
+            "  var rel = ranks[aft] > ranks[bef] ? '\U0001f331 Growth' : ranks[aft] < ranks[bef] ? '\U0001f4c9 Sliders' : '\U0001f4cc Stickers';"
             "  return '<b>' + bef + ' \u2192 ' + aft + '</b><br/>' + rel + ': <b>' + cnt + '</b> students';"
             "}"
         )
@@ -387,9 +397,9 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
             'show': True,
             'bottom': 0,
             'data': [
-                {'name': 'Growth',   'icon': 'circle', 'itemStyle': {'color': _PG_COLORS['Growth']}},
-                {'name': 'Stickers', 'icon': 'circle', 'itemStyle': {'color': _PG_COLORS['Stickers']}},
-                {'name': 'Sliders',  'icon': 'circle', 'itemStyle': {'color': _PG_COLORS['Sliders']}},
+                {'name': 'Growth',   'icon': 'circle', 'itemStyle': {'color': pg_colors['Growth']}},
+                {'name': 'Stickers', 'icon': 'circle', 'itemStyle': {'color': pg_colors['Stickers']}},
+                {'name': 'Sliders',  'icon': 'circle', 'itemStyle': {'color': pg_colors['Sliders']}},
             ],
             'textStyle': {'color': t['text']},
         }
@@ -404,8 +414,8 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
             'xAxis': {
                 'type': 'category',
                 'data': list(matrix_axis_labels),
-                'inverse': False,
-                'name': after_label,
+                'inverse': bool(cfg.get('pg_matrix_x_reverse', False)),
+                'name': before_label if matrix_horizontal else after_label,
                 'nameLocation': 'middle',
                 'nameGap': 42,
                 'nameTextStyle': {'fontWeight': 'bold', 'color': t['text']},
@@ -414,8 +424,8 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
             'yAxis': {
                 'type': 'category',
                 'data': list(matrix_axis_labels),
-                'inverse': True,
-                'name': before_label,
+                'inverse': bool(cfg.get('pg_matrix_y_reverse', True)),
+                'name': after_label if matrix_horizontal else before_label,
                 'nameLocation': 'middle',
                 'nameGap': 60,
                 'nameTextStyle': {'fontWeight': 'bold', 'color': t['text']},
@@ -440,8 +450,9 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         })
         mat_opt['_drillMeta'] = {
             'pgDisplay': 'matrix',
-            'xLabels': matrix_axis_labels,   # After PL — x-axis
-            'yLabels': matrix_axis_labels,   # Before PL — y-axis
+            'xLabels': matrix_axis_labels,
+            'yLabels': matrix_axis_labels,
+            'matrixHorizontal': matrix_horizontal,
         }
         return mat_opt
 
@@ -483,7 +494,7 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         option = _base_option(cfg, axis_trigger=False)
         data = [
             {'name': cat, 'value': int(counts.get(cat, 0)),
-             'itemStyle': {'color': _PG_COLORS[cat]}}
+             'itemStyle': {'color': pg_colors[cat]}}
             for cat in ORDER if counts.get(cat, 0) > 0
         ]
         _sp = _tooltip_show_pct(cfg)
@@ -503,7 +514,7 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
                 "  return params.marker + ' ' + params.name + ': <b>' + params.value + '</b>';"
                 "}"
             )
-        option['color'] = [_PG_COLORS[cat] for cat in ORDER]
+        option['color'] = [pg_colors[cat] for cat in ORDER]
         option['series'] = [{
             'name': 'Progress Growth',
             'type': 'pie',
@@ -537,7 +548,7 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
             'type': 'bar',
             'stack': 'total' if stacked else None,
             'label': label_cfg,
-            'itemStyle': {'color': _PG_COLORS[cat], 'opacity': opacity},
+            'itemStyle': {'color': pg_colors[cat], 'opacity': opacity},
             'data': data_vals,
         }
         if border_radius:
@@ -603,9 +614,15 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         y_axis = {'type': 'value', 'name': _axis_name('%' if show_percent else 'Students', cfg), **ax}
         if show_percent:
             y_axis['max'] = 100
+        category_axis = {'type': 'category', 'data': categories, 'name': _axis_name(labels.get('x', ''), cfg), **ax}
+        if pg_orientation == 'horizontal':
+            value_axis = {'type': 'value', 'name': _axis_name('%' if show_percent else 'Students', cfg), **ax}
+            if show_percent:
+                value_axis['max'] = 100
+            option.update({'xAxis': value_axis, 'yAxis': category_axis})
+        else:
+            option.update({'xAxis': category_axis, 'yAxis': y_axis})
         option.update({
-            'xAxis': {'type': 'category', 'data': categories, 'name': _axis_name(labels.get('x', ''), cfg), **ax},
-            'yAxis': y_axis,
             'series': series,
             'tooltip': {
                 'show': cfg.get('show_tooltip', True) is not False,
@@ -618,13 +635,13 @@ def _progress_growth_option(df, x_col, pg_before_col, pg_after_col, pl_scale, pg
         # No grouping — overall counts as a simple coloured bar
         overall_counts = [float(counts.get(cat, 0)) for cat in ORDER]
         option.update({
-            'xAxis': {'type': 'category', 'data': ORDER, 'name': _axis_name(labels.get('x', ''), cfg), **ax},
-            'yAxis': {'type': 'value', 'name': _axis_name('Students', cfg), **ax},
+            'xAxis': ({'type': 'value', 'name': _axis_name('Students', cfg), **ax} if pg_orientation == 'horizontal' else {'type': 'category', 'data': ORDER, 'name': _axis_name(labels.get('x', ''), cfg), **ax}),
+            'yAxis': ({'type': 'category', 'data': ORDER, 'name': _axis_name(labels.get('x', ''), cfg), **ax} if pg_orientation == 'horizontal' else {'type': 'value', 'name': _axis_name('Students', cfg), **ax}),
             'series': [{
                 'name': 'Students',
                 'type': 'bar',
                 'data': [
-                    {'value': v, 'itemStyle': {'color': _PG_COLORS[cat], 'opacity': opacity}}
+                    {'value': v, 'itemStyle': {'color': pg_colors[cat], 'opacity': opacity}}
                     for cat, v in zip(ORDER, overall_counts)
                 ],
                 'label': {'show': show_labels, 'position': label_pos, 'fontSize': int(cfg.get('label_font_size', 10) or 10)},
